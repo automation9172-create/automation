@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import random
 import shutil
 import sys
@@ -170,7 +171,7 @@ def run(arguments: argparse.Namespace) -> int:
     if arguments.dry_run:
         print(f"Dry run passed: {len(plan.educational_scenes)} scenes, {plan.estimated_duration:.1f}s, unique signature {plan_signature[:12]}, originality gate {originality_metrics}. Plan: {plan_path}")
         return 0
-    renderer = VideoAssembler(config, media, logger, root)
+    renderer = _make_renderer(config, media, logger, root)
     pixabay = PixabayVideoCache(
         scanner.paths,
         config,
@@ -213,6 +214,20 @@ def run(arguments: argparse.Namespace) -> int:
     print(f"Duration: {result.duration:.1f} seconds")
     print(f"Plan: {plan_path}")
     return 0
+
+
+def _make_renderer(config, media, logger, root):
+    """3D education scenes by default; the flat engine renderer if the 3D toolkit or OpenGL is not available."""
+    if os.environ.get("PHONICS_RENDERER", "3d").lower() != "flat":
+        try:
+            from long3d.assembler import Gl3DAssembler
+
+            logger.info("renderer=3d")
+            return Gl3DAssembler(config, media, logger, root)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("3d_renderer_unavailable_using_flat error=%s", exc)
+    logger.info("renderer=flat")
+    return VideoAssembler(config, media, logger, root)
 
 
 def main(argv: list[str] | None = None) -> int:

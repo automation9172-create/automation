@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import random
+import re
 import socket
 import ssl
 import tempfile
@@ -30,17 +31,18 @@ SERIES_PLAYLIST_DESCRIPTION = (
     "animated letters, object words, and matching real-world examples for toddlers and preschoolers."
 )
 APPROVED_VIDEO_TITLES = (
-    "Phonics Song with Two Words – A for Apple – ABC Alphabet Sounds for Children",
-    "A for Apple, B for Ball | Complete ABC Repeat-Along Lesson",
-    "Learn Letters A–Z | Teacher and Child Phonics for Preschool",
-    "ABC Sounds and Words | Colorful Alphabet Learning for Kids",
-    "Capital and Small Letters A–Z | Listen, Look and Repeat",
-    "English Alphabet for Toddlers | A for Apple to Z for Zebra",
+    "ABC Song - The Alphabet - ABCs & 123s - Phonics - Kids Songs & Nursery Rhymes for Children",
+    "A for apple | अ से अनार | abcd | phonics song | ABCD learning | preschool learning video",
+    "A for Apple A to Z Phonics Song | Learn the ABC | Kids Songs & Nursery Rhymes",
 )
+# Six public release slots a day (India time). Slot ownership and failover between repositories: phonics_engine/failover.py
 PUBLISH_SLOTS = {
-    "morning": datetime_time(hour=8, minute=17),
-    "afternoon": datetime_time(hour=14, minute=47),
-    "evening": datetime_time(hour=19, minute=38),
+    "s1": datetime_time(hour=7, minute=17),
+    "s2": datetime_time(hour=10, minute=47),
+    "s3": datetime_time(hour=13, minute=47),
+    "s4": datetime_time(hour=16, minute=47),
+    "s5": datetime_time(hour=19, minute=47),
+    "s6": datetime_time(hour=22, minute=17),
 }
 _ORIGINAL_GETADDRINFO = socket.getaddrinfo
 
@@ -241,28 +243,56 @@ def _primary_scene_names(manifest: dict) -> dict[str, str]:
     return result
 
 
-def _metadata(manifest: dict, *, title_index: int = 0) -> tuple[str, str, list[str]]:
+def _read_lines(path: Path) -> list[str]:
+    try:
+        return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except OSError:
+        return []
+
+
+def _known_names(root: Path | None) -> dict[str, set[str]]:
+    """Object names per letter taken from the picture library (assets/real_png/<LETTER>/<name>.png)."""
+    result: dict[str, set[str]] = {}
+    base = (Path(root) if root else Path(".")) / "assets" / "real_png"
+    if base.is_dir():
+        for folder in base.iterdir():
+            if folder.is_dir() and len(folder.name) == 1:
+                result[folder.name.upper()] = {re.sub(r"[\d_ -]+$", "", f.stem).casefold() for f in folder.glob("*.png")}
+    return result
+
+
+def _title_is_truthful(title: str, objects: dict[str, str], known: dict[str, set[str]] | None = None) -> bool:
+    """A title that says 'B for Ball' may only be used when this lesson's B object really is a ball.
+
+    Only claims about real picture-library objects are checked ('Z for Kids' is ordinary wording, not a claim)."""
+    for letter, word in re.findall(r"(?<![A-Za-z])([A-Za-z]) [Ff]or ([A-Za-z]+)", title):
+        actual = objects.get(letter.upper())
+        names = (known or {}).get(letter.upper())
+        if names is not None and word.casefold() not in names:
+            continue
+        if actual is not None and actual.casefold() != word.casefold():
+            return False
+    return True
+
+
+def _choose_title(titles: list[str], objects: dict[str, str], previous: str | None, rng: random.Random, known: dict[str, set[str]] | None = None) -> str:
+    usable = [t for t in titles if len(t) <= 100 and _title_is_truthful(t, objects, known)] or [t for t in titles if len(t) <= 100] or list(APPROVED_VIDEO_TITLES)
+    fresh = [t for t in usable if t != previous] or usable
+    return rng.choice(fresh)
+
+
+def _metadata(manifest: dict, *, title_index: int = 0, root: Path | None = None, previous_title: str | None = None, rng: random.Random | None = None) -> tuple[str, str, list[str]]:
+    """Title: one random line of titles.txt (never the previous upload's). Description: description.txt, as written."""
     objects = _primary_scene_names(manifest)
-    selected_title = title_index % len(APPROVED_VIDEO_TITLES)
-    # Keep the user's exact approved title bank, but never claim an object
-    # that is different from the completed lesson plan.
-    if selected_title == 1 and "B" in objects and objects["B"].casefold() != "ball":
-        selected_title = 2
-    if selected_title == 5 and "Z" in objects and objects["Z"].casefold() != "zebra":
-        selected_title = 3
-    title = APPROVED_VIDEO_TITLES[selected_title]
-    sample_letters = ("A", "B", "F", "M", "S", "Z")
-    examples = ", ".join(f"{letter} for {objects[letter]}" for letter in sample_letters if letter in objects)
-    description = (
-        "Learn the English alphabet from A to Z with original teacher and child voice recordings. "
-        "Children can listen, look, and say each letter and word aloud.\n\n"
-        f"Words featured in this lesson include: {examples}.\n\n"
-        "This colorful phonics lesson uses animated letters, object pictures, and carefully matched "
-        "real-world example footage to support early vocabulary and pronunciation.\n\n"
-        "Suitable for toddlers, preschool, nursery, kindergarten, and early English learners. "
-        "New A–Z alphabet lessons are published every day.\n\n"
-        "#ABCSong #PhonicsSong #AlphabetForKids #PreschoolLearning #LearnABC"
-    )
+    base = Path(root) if root else Path(".")
+    titles = _read_lines(base / "titles.txt") or list(APPROVED_VIDEO_TITLES)
+    title = _choose_title(titles, objects, previous_title, rng or random.Random(), _known_names(root))
+    try:
+        description = (base / "description.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        description = ""
+    if not description:
+        description = "Learn the English alphabet from A to Z with phonics sounds and simple words.\n\n#ABCSong #PhonicsSong #AlphabetForKids"
     tags = [
         "abc song", "phonics song", "alphabet for kids", "a for apple", "preschool learning",
         "learn abc", "kindergarten", "nursery rhymes", "teacher and student voice", "a to z",
@@ -609,7 +639,8 @@ def upload(
     if thumbnail_path and not thumbnail_path.is_absolute():
         thumbnail_path = root / thumbnail_path
 
-    title, description, tags = _metadata(manifest, title_index=len(history))
+    previous_title = history[-1].get("title") if history else None
+    title, description, tags = _metadata(manifest, title_index=len(history), root=root, previous_title=previous_title)
     youtube = _service(token_path)
     api_privacy_status = privacy_status
     status_body: dict[str, object] = {

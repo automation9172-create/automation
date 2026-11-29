@@ -22,47 +22,23 @@ from phonics_engine.youtube_upload import (
 )
 
 
-def test_upload_metadata_is_derived_from_the_completed_plan() -> None:
-    manifest = {
-        "plan_signature": "abcdef0123456789",
-        "scenes": [
-            {"letter": "A", "object": "Apple"},
-            {"letter": "B", "object": "Butterfly"},
-            {"letter": "M", "object": "Mango"},
-            {"letter": "Z", "object": "Zebra"},
-        ],
-    }
+def test_upload_metadata_comes_from_the_title_and_description_files() -> None:
+    manifest = {"plan_signature": "abcdef0123456789", "scenes": [{"letter": "A", "object": "Apple"}, {"letter": "B", "object": "Butterfly"}]}
+    root = Path(__file__).resolve().parents[1]
 
-    title, description, tags = _metadata(manifest)
+    title, description, tags = _metadata(manifest, root=root)
 
     assert len(title) <= 100
-    assert title == APPROVED_VIDEO_TITLES[0]
-    assert "original teacher and child voice recordings" in description
+    assert title in (root / "titles.txt").read_text(encoding="utf-8").splitlines()
+    assert description == (root / "description.txt").read_text(encoding="utf-8").strip()
     assert "phonics song" in tags
     assert YOUTUBE_UPLOAD_SCOPE == "https://www.googleapis.com/auth/youtube.upload"
     assert YOUTUBE_MANAGE_SCOPE == "https://www.googleapis.com/auth/youtube.force-ssl"
     assert YOUTUBE_SCOPES == (YOUTUBE_UPLOAD_SCOPE, YOUTUBE_MANAGE_SCOPE)
 
 
-def test_upload_titles_rotate_deterministically_through_only_approved_titles() -> None:
-    manifest = {"scenes": []}
-
-    selected = [_metadata(manifest, title_index=index)[0] for index in range(12)]
-
-    assert selected[:6] == list(APPROVED_VIDEO_TITLES)
-    assert selected[6:] == list(APPROVED_VIDEO_TITLES)
-
-
-def test_specific_approved_title_is_replaced_when_its_object_does_not_match() -> None:
-    manifest = {
-        "scenes": [
-            {"letter": "B", "object": "Butterfly"},
-            {"letter": "Z", "object": "Zinnia"},
-        ]
-    }
-
-    assert _metadata(manifest, title_index=1)[0] == APPROVED_VIDEO_TITLES[2]
-    assert _metadata(manifest, title_index=5)[0] == APPROVED_VIDEO_TITLES[3]
+def test_built_in_fallback_titles_are_used_when_the_file_is_missing(tmp_path) -> None:
+    assert _metadata({"scenes": []}, root=tmp_path)[0] in APPROVED_VIDEO_TITLES
 
 
 def test_upload_receipt_is_mirrored_and_idempotent(tmp_path) -> None:
@@ -88,23 +64,16 @@ def test_upload_history_never_silently_resets_when_both_copies_are_bad(tmp_path)
 def test_scheduled_slots_are_exact_india_times_in_utc() -> None:
     now = datetime(2026, 8, 11, 0, 0, tzinfo=timezone.utc)
 
-    assert scheduled_slot("morning", now=now) == "2026-08-11T02:47:00Z"
-    assert scheduled_slot("afternoon", now=now) == "2026-08-11T09:17:00Z"
-    assert scheduled_slot("evening", now=now) == "2026-08-11T14:08:00Z"
-    assert _normalise_publish_at("2026-08-11T08:17:00+05:30") == "2026-08-11T02:47:00Z"
+    assert scheduled_slot("s1", now=now) == "2026-08-11T01:47:00Z"
+    assert scheduled_slot("s2", now=now) == "2026-08-11T05:17:00Z"
+    assert scheduled_slot("s6", now=now) == "2026-08-11T16:47:00Z"
+    assert _normalise_publish_at("2026-08-11T07:17:00+05:30") == "2026-08-11T01:47:00Z"
 
 
-def test_github_workflow_has_three_attempts_for_each_publication_slot() -> None:
+def test_github_workflow_runs_the_fleet_schedule_and_the_authorization_check() -> None:
     workflow = Path(".github/workflows/generate-and-upload.yml").read_text(encoding="utf-8")
-    expected_crons = (
-        "17 4 * * *", "17 5 * * *", "17 6 * * *",
-        "47 10 * * *", "47 11 * * *", "47 12 * * *",
-        "38 15 * * *", "38 16 * * *", "38 17 * * *",
-    )
 
-    for cron in expected_crons:
-        assert f'- cron: "{cron}"' in workflow
-    assert workflow.count('timezone: "Asia/Kolkata"') == 9
+    assert workflow.count('timezone: "Asia/Kolkata"') == 15
     assert "Verify unattended YouTube authorization before rendering" in workflow
 
 

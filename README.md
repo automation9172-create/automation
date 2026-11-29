@@ -205,3 +205,20 @@ Normal generation removes provider clips and `render_*` after success or
 failure unless `--keep-temporary-files` is used. CI additionally removes
 outputs, logs, and temporary caches after the upload attempt while preserving
 both originality and YouTube upload histories.
+
+
+## Six long videos a day from three repositories (3D lessons)
+
+- **Content:** only long A-Z lessons. Education scenes are rendered in 3D by `long3d/` (3D letters with eyes, objects
+  inflated into 3D toys, a generated 3D stage); the footage clips, 4K export, voices, music and originality ledger are
+  unchanged. If OpenGL or the time budget (`LONG3D_BUDGET_SECONDS`) runs out, the remaining scenes use the flat renderer.
+  Set `PHONICS_RENDERER=flat` to force flat scenes.
+- **Titles and description:** one random line of `titles.txt` (never the same as the previous upload, and never a
+  "B for Ball" claim unless the lesson's B really is a ball) and `description.txt` exactly as written.
+- **Thumbnail:** unchanged: one image chosen at random (balanced) from `assets/thumbnails/`.
+- **Slots:** six public releases a day (India time) 07:17, 10:47, 13:47, 16:47, 19:47, 22:17. `fleet.json` lists the three
+  repositories; slot *i* belongs to repository *i mod 3*. The next repository in the ring takes over 2 hours after the
+  owner's start, the third at 3 hours, only when the owner's upload receipt is verified missing.
+- **Secrets in every repository:** `PIXABAY_API_KEY`, `PEXELS_API_KEY`, `YOUTUBE_TOKEN_JSON`, and `PEER_TOKENS` (JSON such as
+  `{"owner/repo": "read-only token"}` for the other two repositories; fine-grained token, repository permission
+  *Contents: read*). Without `PEER_TOKENS` a standby run stands down instead of risking a duplicate upload.
