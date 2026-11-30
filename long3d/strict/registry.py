@@ -126,6 +126,7 @@ class VisualRegistry:
         self.path = Path(path) if path else None
         self.kinds: dict[str, _Kind] = {}
         self.repeats: dict[str, int] = {}
+        self.identity: dict[str, list[int]] = {}   # word -> [builds, failed builds] of the identity check
         self.relaxed: dict[str, int] = {}
         if self.path and self.path.is_file():
             self._load()

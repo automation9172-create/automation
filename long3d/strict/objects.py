@@ -337,14 +337,42 @@ def silhouette_hash(mesh: Mesh) -> int:
     return dhash_gray(grid * 255)
 
 
+MAX_IDENTITY_TRIES = 8
+
+
+def build_checked(registry, rng: random.Random, word: str):
+    """Build one candidate that passes the identity rules, redrawing up to MAX_IDENTITY_TRIES times. None if it never does."""
+    from . import identity
+
+    fn = GENERATORS[word]
+    stats = registry.identity.setdefault(word, [0, 0])   # [builds, failed builds]
+    for _ in range(MAX_IDENTITY_TRIES):
+        out = fn(rng)
+        mesh, params = out[0], out[1]
+        parts = out[2] if len(out) > 2 else None
+        stats[0] += 1
+        if not identity.check(word, mesh, parts):
+            return mesh, params
+        stats[1] += 1
+    return None
+
+
 def draw_object(registry, rng: random.Random, word: str, threshold: float = 0.2):
-    """A generated object that differs from every earlier build of this word. Returns (Drawn, mesh) or None if no generator exists."""
-    fn = GENERATORS.get(word.casefold())
-    if fn is None:
+    """A generated object that differs from every earlier build of this word AND passes its identity rules.
+
+    Returns (Drawn, mesh), or None when the word has no generator or no build ever passes its identity check (the caller then
+    uses the stored picture and counts it as a repeat)."""
+    key = word.casefold()
+    if key not in GENERATORS:
         return None
+    failed = {"yes": False}
 
     def make(r: random.Random):
-        mesh, params = fn(r)
+        built = build_checked(registry, r, key)
+        if built is None:
+            failed["yes"] = True
+            raise _IdentityFailure(key)
+        mesh, params = built
         # Surface variation (blotches, ageing, tint shift) is sampled per build and is part of the genome and the thumbnail.
         freq, amp, seed, shift = r.uniform(1.0, 5.0), r.uniform(0.08, 0.3), r.randrange(10000), r.uniform(-0.06, 0.06)
         colours = mesh.colors().copy()
@@ -354,10 +382,20 @@ def draw_object(registry, rng: random.Random, word: str, threshold: float = 0.2)
         vec = object_vector(list(params) + [freq / 5, amp * 3, seed / 10000, shift * 8])
         return vec, silhouette_hash(mesh), np.round(vec, 4).tobytes(), mesh
 
-    drawn = registry.draw(f"object:{word.casefold()}", make, rng, threshold)
+    try:
+        drawn = registry.draw(f"object:{key}", make, rng, threshold)
+    except _IdentityFailure:
+        return None
     return drawn, _balanced(drawn.payload)
+
+
+class _IdentityFailure(Exception):
+    pass
 
 
 from . import batches  # noqa: E402,F401  (registers the batch generators)
 from . import batch2  # noqa: E402,F401
 from . import batch3  # noqa: E402,F401
+from . import animals  # noqa: E402
+
+GENERATORS.update(animals.ANIMALS)   # v3-style animals replace the first toy animals
