@@ -402,3 +402,4 @@ from . import animals  # noqa: E402
 
 GENERATORS.update(animals.ANIMALS)   # v3-style animals replace the first toy animals
 from . import batch4  # noqa: E402,F401
+from . import batch5  # noqa: E402,F401
