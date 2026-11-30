@@ -154,13 +154,13 @@ def merge_visuals(root: Path, tokens: dict[str, str], repository: str, *, sessio
         status, blob = fetch_peer_bytes(peer, REGISTRY_FILE, tokens[peer], session=session)
         if status == "ok" and blob:
             with np.load(io.BytesIO(blob)) as data:
-                for name in {key.split("|")[0] for key in data.files}:
+                for name in {key.split("|")[0] for key in data.files if "|" in key}:
                     vectors, hashes = data[f"{name}|v"].astype(np.float32), data[f"{name}|h"]
                     store = registry.kind(name, vectors.shape[1])
                     have = set(store.hashes)
                     for vec, value in zip(vectors, hashes):
                         if int(value) not in have:
-                            store.add(vec, int(value), np.round(vec, 3).tobytes())
+                            registry._add(store, vec, int(value), np.round(vec, 3).tobytes())
                             have.add(int(value))
                             added += 1
         status, payload = fetch_peer_file(peer, WINDOWS_FILE, tokens[peer], session=session)

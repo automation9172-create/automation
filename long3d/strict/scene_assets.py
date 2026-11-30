@@ -11,9 +11,9 @@ from .objects import draw_object
 from .registry import VideoReport, VisualRegistry
 from .shapes import FAMILIES, draw_shape, material_for
 
-ICON_FAMILIES = ["star", "heart", "check", "arrow", "bell", "burst"]
-AMBIENT_FAMILIES = ["star", "heart", "blob", "burst", "ring", "poly", "arrow", "bell"]
-ICON_PARAMS = InflateParams(0.25, 0.8, 0.2, 0.8, 0.0, 0.0, 0.0, 0.004, 5.0, False, "solid")
+ICON_FAMILIES = list(FAMILIES)
+AMBIENT_FAMILIES = list(FAMILIES)
+ICON_PARAMS = InflateParams(0.25, 0.8, 0.2, 0.8, 0.0, 0.0, 0.0, 0.004, 5.0, False, "solid")   # colours come from the icon's own layers
 
 
 def object_mesh(registry: VisualRegistry, report: VideoReport, rng: random.Random, word: str, picture: Path, seed: int, eyes: bool) -> tuple[Mesh, bool]:

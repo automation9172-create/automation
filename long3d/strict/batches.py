@@ -198,7 +198,7 @@ def car(rng: random.Random):
     for sz in (-0.2, 0.2):
         parts.append(ball(0.06, hsv(0.15, 0.5, 1.0), (length / 2, 0.3, sz), 8))
         parts.append(ball(0.045, hsv(0.0, 0.9, 0.9), (-length / 2, 0.3, sz), 8))
-    return merge(parts), [length, cabin, c[0], c[1]]
+    return place(merge(parts), rotation=(0, -90, 0)), [length, cabin, c[0], c[1]]
 
 
 def flower(rng: random.Random):
@@ -232,7 +232,7 @@ def frog(rng: random.Random):
         parts.append(ellipsoid((0.2, 0.04, 0.13), c, (-0.14, 0.06, sz * 0.5)))
         parts.append(ellipsoid((0.12, 0.08, 0.07), c, (0.3, 0.1, sz * 0.3)))
         parts.append(ellipsoid((0.1, 0.03, 0.09), c, (0.4, 0.04, sz * 0.32)))
-    return merge(parts), [c[0], c[1], c[2]]
+    return place(merge(parts), rotation=(0, -90, 0)), [c[0], c[1], c[2]]
 
 
 def hamburger(rng: random.Random):

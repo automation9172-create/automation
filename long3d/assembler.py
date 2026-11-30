@@ -29,6 +29,7 @@ from .g3d.overlay import TextBank, readable_colours
 from .g3d.stage import Ambient, sample_stage
 from .g3d.toy import ToyRenderer
 from .strict.footage import FootageWindows, source_key
+from .strict.look import available_fonts, draw_letter, draw_stage, letter_rgba, look_params
 from .strict.registry import VideoReport, VisualRegistry
 from .strict.scene_assets import ICON_FAMILIES, ambient_meshes, icon_mesh, object_mesh
 from .g3d.xform import compose, rot, scale, translate
@@ -80,6 +81,8 @@ class Gl3DAssembler(SimpleVideoAssembler):
         self._toy: ToyRenderer | None = None
         self._texts: TextBank | None = None
         self._video_seed = 1
+        self._stage_seed = 1
+        self._font_paths: list = []
         self.scene_log: list[str] = []
         # Software OpenGL on a CI runner can be slow: once the 3D scenes have used this many seconds, the rest of the
         # lesson is rendered with the engine's own flat renderer, so a run never overruns its time limit.
@@ -112,6 +115,10 @@ class Gl3DAssembler(SimpleVideoAssembler):
         self._rng = random.Random(self._video_seed)
         self.report = VideoReport()
         self._objects = {}
+        self.registry.begin_video()
+        drawn, self._stage_seed = draw_stage(self.registry, self._rng)
+        self.report.add(drawn)
+        self._font_paths = available_fonts([self._find_font(i) for i in range(12) if self._find_font(i)])
         self._ambient = ambient_meshes(self.registry, self.report, self._rng, self._video_seed)
         try:
             return super().render(plan, pixabay)
@@ -149,7 +156,7 @@ class Gl3DAssembler(SimpleVideoAssembler):
         seed = scene.visual_seed
         duration = scene.duration
         fps = self.config.fps
-        stage = sample_stage(self._video_seed)
+        stage = sample_stage(self._stage_seed)
         camera = sample_camera(self._video_seed + scene.index // 6)
         camera.distance = 7.6 + (camera.distance - 5.6) * 0.4
         camera.target_y = 1.55
@@ -160,21 +167,24 @@ class Gl3DAssembler(SimpleVideoAssembler):
         toy.set_lights(stage.lights)
         ambient = Ambient(stage, seed, spread=1.7)
         meshes: list = []
-        font = self._find_font(scene.font_variant)
         hue = (seed * 0.61803) % 1.0
-        upper_rgb = _rgb255(_hsv(hue, 0.85, 0.92))
-        lower_rgb = _rgb255(_hsv(hue + 0.08, 0.8, 0.95))
-        letter_params = sample_inflate(seed + 5, eyes=False)
+        fonts = self._font_paths
+        drawn_u, look_u = draw_letter(self.registry, self._rng, scene.letter.upper(), fonts)
+        drawn_l, look_l = draw_letter(self.registry, self._rng, scene.letter.lower(), fonts)
+        self.report.add(drawn_u)
+        self.report.add(drawn_l)
+
+        def make_letter(char: str, look: dict, eyes_seed: int) -> Mesh:
+            mesh = inflate_image(letter_rgba(char, fonts[look["font"]], look, 600), look_params(look, seed), seed, 1.0, res=200)
+            return letter_with_eyes(mesh, eyes_seed) if look["eyes"] else mesh
+
+        upper, lower = make_letter(scene.letter.upper(), look_u, seed), make_letter(scene.letter.lower(), look_l, seed + 1)
 
         def upload(mesh: Mesh):
             gpu = toy.upload(mesh)
             meshes.append(gpu)
             return gpu
 
-        upper = letter_with_eyes(inflate_image(letter_picture(scene.letter.upper(), font, upper_rgb), letter_params, seed, 1.0, res=200), seed) if scene.letter_has_eyes \
-            else inflate_image(letter_picture(scene.letter.upper(), font, upper_rgb), letter_params, seed, 1.0, res=200)
-        lower = inflate_image(letter_picture(scene.letter.lower(), font, lower_rgb), sample_inflate(seed + 9, eyes=False), seed, 1.0, res=200)
-        lower = letter_with_eyes(lower, seed + 1) if scene.letter_has_eyes else lower
         toy_mesh, _generated = object_mesh(self.registry, self.report, self._rng, scene.asset.name, scene.asset.png_path, seed, bool(seed % 2))
         self._objects[scene.index] = toy_mesh
         badge, badge_material = icon_mesh(self.registry, self.report, self._rng, ICON_FAMILIES[scene.index % len(ICON_FAMILIES)], seed + 3)
@@ -302,7 +312,9 @@ class Gl3DAssembler(SimpleVideoAssembler):
 
     def _render_macro_scene(self, scene, output_path: Path) -> None:
         gl, toy, _texts = self._context()
-        stage = sample_stage(self._video_seed + 1000 + scene.index)
+        drawn_stage, macro_seed = draw_stage(self.registry, self._rng)
+        self.report.add(drawn_stage)
+        stage = sample_stage(macro_seed)
         toy.set_lights(stage.lights)
         mesh = self._objects.get(scene.index)
         if mesh is None:

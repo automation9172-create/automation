@@ -39,7 +39,7 @@ SPECIES: dict[str, dict] = {
                   b_h=(0.55, 0.72), b_w=(0.45, 0.6), h_size=(0.55, 0.7), h_wide=(0.55, 0.7), neck=(0.4, 0.55), hue=HUE_BROWN, sat=(0.2, 0.85), val=(0.15, 0.85), pattern=["solid", "socks", "gradient"], foot=["boot"]),
     "giraffe": dict(ear_type=["small_round", "round"], tail_type=["thin_tuft"], snout_len=(0.15, 0.3), horn=["short"], leg_len=(0.7, 0.9), leg_thick=(0.06, 0.08), b_len=(0.85, 1.05),
                     b_h=(0.55, 0.7), b_w=(0.4, 0.55), h_size=(0.4, 0.55), h_wide=(0.7, 0.9), neck=(0.95, 1.25), hue=(0.09, 0.13), sat=(0.4, 0.6), val=(0.85, 1.0), pattern=["patches"], foot=["boot"]),
-    "goat": dict(ear_type=["pointy", "round"], tail_type=["stub"], snout_len=(0.25, 0.4), horn=["curved"], leg_len=(0.28, 0.42), leg_thick=(0.06, 0.09), b_len=(0.9, 1.15),
+    "goat": dict(ear_type=["pointy", "round"], tail_type=["stub"], snout_len=(0.25, 0.4), horn=["curved"], leg_len=(0.34, 0.46), leg_thick=(0.06, 0.09), b_len=(0.9, 1.15),
                  b_h=(0.55, 0.7), b_w=(0.4, 0.55), h_size=(0.5, 0.65), h_wide=(0.75, 0.95), neck=(0.1, 0.2), hue=(0.08, 0.12), sat=(0.0, 0.4), val=(0.45, 1.0), pattern=["solid", "patches", "belly"], foot=["boot"]),
     "lion": dict(ear_type=["small_round", "round"], tail_type=["thin_tuft"], snout_len=(0.1, 0.25), mane=["fluffy", "ring"], hue=(0.09, 0.13), leg_len=(0.2, 0.34), pattern=["solid", "belly"]),
     "tiger": dict(ear_type=["small_round", "round"], tail_type=["long"], snout_len=(0.12, 0.25), pattern=["stripes"], hue=(0.07, 0.10), leg_len=(0.2, 0.34), sat=(0.7, 0.95), val=(0.85, 1.0)),

@@ -27,7 +27,7 @@ def main() -> None:
     sheet = Image.new("RGB", (cols * 256, rows * 256))
     rng = random.Random(11)
     for i, word in enumerate(words):
-        mesh, _ = GENERATORS[word](rng)
+        mesh = GENERATORS[word](rng)[0]
         gpu = toy.upload(_balanced(mesh))
         gl.begin((0.55, 0.75, 0.95, 1))
         toy.draw_sky((0.4, 0.6, 0.9), (0.7, 0.85, 1), (0.9, 0.95, 1))

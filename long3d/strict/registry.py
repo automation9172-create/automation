@@ -84,6 +84,60 @@ class _Kind:
             self.tree = cKDTree(self.bulk)
 
 
+ROLLING_WINDOW = 300          # videos: small icons and particles only have to differ from the last 300 videos
+ROLLING_PREFIXES = ("shape:",)
+
+
+class _Rolling:
+    """Same interface as _Kind, but it only remembers the elements of the last ``window`` videos."""
+
+    def __init__(self, dim: int, window: int = ROLLING_WINDOW) -> None:
+        self.dim, self.window = dim, window
+        self.vecs: list[np.ndarray] = []
+        self.hashes: list[int] = []
+        self.keys: list[bytes] = []
+        self.videos: list[int] = []
+        self.exact: set[bytes] = set()
+        self._array: np.ndarray | None = None
+        self._hash_array: np.ndarray | None = None
+
+    def __len__(self) -> int:
+        return len(self.hashes)
+
+    def _arrays(self) -> tuple[np.ndarray, np.ndarray]:
+        if self._array is None:
+            self._array = np.asarray(self.vecs, np.float32).reshape(-1, self.dim)
+            self._hash_array = np.asarray(self.hashes, dtype=np.uint64)
+        return self._array, self._hash_array
+
+    def min_distance(self, vec: np.ndarray) -> float:
+        if not self.vecs:
+            return float("inf")
+        return float(np.min(np.linalg.norm(self._arrays()[0] - vec, axis=1)))
+
+    def near_hash(self, value: int) -> bool:
+        if not self.hashes:
+            return False
+        return bool(np.any(popcount(self._arrays()[1] ^ np.uint64(value)) < HAMMING_MIN))
+
+    def add(self, vec: np.ndarray, value: int, key: bytes, video: int = 0) -> None:
+        self.vecs.append(vec.astype(np.float32))
+        self.hashes.append(value)
+        self.keys.append(key)
+        self.videos.append(video)
+        self.exact.add(key)
+        self._array = self._hash_array = None
+
+    def evict(self, current_video: int) -> None:
+        keep = [i for i, v in enumerate(self.videos) if v > current_video - self.window]
+        if len(keep) == len(self.videos):
+            return
+        self.vecs, self.hashes = [self.vecs[i] for i in keep], [self.hashes[i] for i in keep]
+        self.keys, self.videos = [self.keys[i] for i in keep], [self.videos[i] for i in keep]
+        self.exact = set(self.keys)
+        self._array = self._hash_array = None
+
+
 @dataclass
 class Drawn:
     payload: Any
@@ -124,17 +178,31 @@ class VideoReport:
 class VisualRegistry:
     def __init__(self, path: Path | None = None) -> None:
         self.path = Path(path) if path else None
-        self.kinds: dict[str, _Kind] = {}
+        self.kinds: dict[str, _Kind | _Rolling] = {}
+        self.video = 0
         self.repeats: dict[str, int] = {}
         self.identity: dict[str, list[int]] = {}   # word -> [builds, failed builds] of the identity check
         self.relaxed: dict[str, int] = {}
         if self.path and self.path.is_file():
             self._load()
 
-    def kind(self, name: str, dim: int) -> _Kind:
+    def kind(self, name: str, dim: int):
         if name not in self.kinds:
-            self.kinds[name] = _Kind(dim)
+            self.kinds[name] = _Rolling(dim) if name.startswith(ROLLING_PREFIXES) else _Kind(dim)
         return self.kinds[name]
+
+    def begin_video(self) -> None:
+        """Start a new video: icons and particles older than the rolling window stop counting."""
+        self.video += 1
+        for store in self.kinds.values():
+            if isinstance(store, _Rolling):
+                store.evict(self.video)
+
+    def _add(self, store, vec, dh, key) -> None:
+        if isinstance(store, _Rolling):
+            store.add(vec, dh, key, self.video)
+        else:
+            store.add(vec, dh, key)
 
     def count(self, name: str) -> int:
         return len(self.kinds[name]) if name in self.kinds else 0
@@ -145,7 +213,7 @@ class VisualRegistry:
 
         ``make(rng)`` returns (genome vector, thumbnail dHash, exact-genome key, payload)."""
         pool: list[tuple[np.ndarray, int, bytes, Any]] = []
-        store: _Kind | None = None
+        store = None
         draws = 0
         scored: list[tuple[float, int]] = []
         while draws < MAX_DRAWS:
@@ -157,7 +225,7 @@ class VisualRegistry:
             distance = store.min_distance(vec)
             if distance >= base_threshold:     # first candidate that clears the full threshold wins
                 if record:
-                    store.add(vec, dh, key)
+                    self._add(store, vec, dh, key)
                 return Drawn(payload, vec, dh, draws, 0, False, distance)
             pool.append((vec, dh, key, payload))
             scored.append((distance, len(pool) - 1))
@@ -170,7 +238,7 @@ class VisualRegistry:
                 logger.debug("visual_threshold_relaxed kind=%s step=%d factor=%.2f distance=%.3f", name, step, factor, best_d)
                 vec, dh, key, payload = pool[best_i]
                 if record:
-                    store.add(vec, dh, key)
+                    self._add(store, vec, dh, key)
                 return Drawn(payload, vec, dh, draws, step, False, best_d)
         # Nothing acceptable exists: the last, logged repeat (the caller counts it and may reject the video instead).
         vec, dh, key, payload = make(rng)
@@ -183,8 +251,13 @@ class VisualRegistry:
         if not self.path:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        arrays: dict[str, np.ndarray] = {}
+        arrays: dict[str, np.ndarray] = {"__video__": np.asarray([self.video], dtype=np.int64)}
         for name, store in self.kinds.items():
+            if isinstance(store, _Rolling):
+                arrays[f"{name}|v"] = np.asarray(store.vecs, np.float32).reshape(-1, store.dim).astype(np.float16)
+                arrays[f"{name}|h"] = np.asarray(store.hashes, dtype=np.uint64)
+                arrays[f"{name}|t"] = np.asarray(store.videos, dtype=np.int64)
+                continue
             vectors = np.vstack([store.bulk] + ([np.asarray(store.recent, np.float32)] if store.recent else [])) if (len(store.bulk) or store.recent) else np.zeros((0, store.dim), np.float32)
             arrays[f"{name}|v"] = vectors.astype(np.float16)
             arrays[f"{name}|h"] = np.asarray(store.hashes, dtype=np.uint64)
@@ -192,9 +265,17 @@ class VisualRegistry:
 
     def _load(self) -> None:
         with np.load(self.path) as data:
-            names = {key.split("|")[0] for key in data.files}
+            if "__video__" in data.files:
+                self.video = int(data["__video__"][0])
+            names = {key.split("|")[0] for key in data.files if "|" in key}
             for name in names:
                 vectors, hashes = data[f"{name}|v"].astype(np.float32), data[f"{name}|h"]
                 store = self.kind(name, vectors.shape[1])
-                for vec, value in zip(vectors, hashes):
-                    store.add(vec, int(value), np.round(vec, 3).tobytes())
+                times = data[f"{name}|t"] if f"{name}|t" in data.files else np.full(len(hashes), self.video)
+                for vec, value, when in zip(vectors, hashes, times):
+                    if isinstance(store, _Rolling):
+                        store.add(vec, int(value), np.round(vec, 3).tobytes(), int(when))
+                    else:
+                        store.add(vec, int(value), np.round(vec, 3).tobytes())
+                if isinstance(store, _Rolling):
+                    store.evict(self.video)

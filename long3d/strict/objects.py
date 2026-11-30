@@ -181,7 +181,7 @@ def earth(rng: random.Random):
 
 
 def donut(rng: random.Random):
-    big, small = rng.uniform(0.32, 0.4), rng.uniform(0.14, 0.2)
+    big, small = rng.uniform(0.3, 0.36), rng.uniform(0.17, 0.22)
     ang = np.linspace(0, 2 * np.pi, 49)
     path = np.stack([big * np.cos(ang), np.zeros_like(ang), big * np.sin(ang)], 1)
     ring = P.tube(path, small, 20)
@@ -253,11 +253,11 @@ def cake(rng: random.Random):
 
 
 def banana(rng: random.Random):
-    curve, length = rng.uniform(0.7, 1.3), rng.uniform(1.0, 1.3)
+    curve, length = rng.uniform(1.0, 1.4), rng.uniform(0.8, 1.0)
     t = np.linspace(0, 1, 26)
     a = (t - 0.5) * curve * 1.8
-    path = np.stack([np.sin(a) * length * 0.55, (1 - np.cos(a)) * length * 0.5, np.zeros_like(t)], 1)
-    body = P.tube(path, lambda u: 0.09 * (0.35 + np.sin(np.pi * np.clip(u, 0.0, 1.0)) ** 0.5 * 0.65), 5)
+    path = np.stack([np.sin(a) * length * 0.55, (1 - np.cos(a)) * length * 0.9, np.zeros_like(t)], 1)
+    body = P.tube(path, lambda u: 0.13 * (0.35 + np.sin(np.pi * np.clip(u, 0.0, 1.0)) ** 0.5 * 0.65), 6)
     hue = rng.uniform(0.13, 0.17)
     tip = np.abs(body.pos[:, 0]) > 0.45 * np.abs(body.pos[:, 0]).max()
     return _paint(body, lambda p: np.where(tip[:, None], np.array(hsv(0.08, 0.6, 0.35)), np.array(hsv(hue, 0.85, 0.97)))), [curve, length, hue]
@@ -399,3 +399,4 @@ from . import batch3  # noqa: E402,F401
 from . import animals  # noqa: E402
 
 GENERATORS.update(animals.ANIMALS)   # v3-style animals replace the first toy animals
+from . import batch4  # noqa: E402,F401

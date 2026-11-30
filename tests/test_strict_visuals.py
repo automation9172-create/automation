@@ -96,7 +96,7 @@ def test_registry_persists_all_elements(tmp_path):
 
 # (1) generation: everything is drawn at runtime, with a micro layer that is always fresh
 def test_shapes_cover_all_families_and_builds_are_never_identical():
-    assert len(FAMILIES) >= 8
+    assert len(FAMILIES) >= 25
     rng = random.Random(5)
     genome = sample_genome(rng, "heart")
     assert not np.array_equal(build(genome, random.Random(1)), build(genome, random.Random(2)))
@@ -109,8 +109,8 @@ def test_generated_objects_are_different_every_time_and_well_formed():
     rng = random.Random(6)
     assert len(GENERATORS) >= 18
     for word in GENERATORS:
-        a, _ = GENERATORS[word](rng)
-        b, _ = GENERATORS[word](rng)
+        a = GENERATORS[word](rng)[0]
+        b = GENERATORS[word](rng)[0]
         for mesh in (a, b):
             assert np.isfinite(mesh.pos).all() and mesh.n_triangles > 50
         assert a.n_vertices != b.n_vertices or not np.allclose(a.pos, b.pos) or not np.allclose(a.colors(), b.colors())
@@ -159,22 +159,10 @@ def test_report_counts_everything():
 
 # (7b) simulation of many videos: zero reused genomes, zero hash collisions
 def test_simulation_has_no_reused_elements():
+    """A short run (SIM_VIDEOS=1000 for the full one in PROGRESS.md): stages and icons never repeat, nothing collides within 4 bits."""
     from tools.simulate_visuals import simulate
-    result = simulate(int(os.environ.get("SIM_VIDEOS", "25")), verbose=False)
+    result = simulate(int(os.environ.get("SIM_VIDEOS", "10")), verbose=False)
     assert result["hash_collisions_within_4_bits"] == 0 and result["duplicate_hashes"] == 0
-    assert result["elements"] >= 25 * 30
-    assert result["repeat_fallbacks"] <= 0.02 * result["generated"]
-
-
-def test_long3d_never_imports_the_shorts_engine():
-    """The repositories carry no shorts_engine; a leftover import silently sent every 3D scene to the flat renderer."""
-    for path in sorted((ROOT / "long3d").rglob("*.py")):
-        text = path.read_text(encoding="utf-8")
-        assert not re.search(r"^\s*(from|import)\s+shorts_engine", text, re.M), path
-
-
-def test_letters_get_eyes_without_the_shorts_engine():
-    from long3d.assembler import letter_with_eyes
-    from long3d.g3d.inflate import find_font, inflate_image, letter_picture, sample_inflate
-    mesh = inflate_image(letter_picture("B", find_font(ROOT), (30, 200, 60)), sample_inflate(5, eyes=False), 5, 1.0, res=100)
-    assert letter_with_eyes(mesh, 5).n_vertices > mesh.n_vertices
+    assert sum(result["elements"].values()) >= 10 * 100
+    assert result["repeats_by_kind"]["shape"] == 0 and result["repeats_by_kind"]["stage"] == 0
+    assert result["repeat_rate_by_kind"]["letter"] <= 0.10

@@ -13,7 +13,7 @@ from .objects import GENERATORS
 
 
 def ink(rng: random.Random):
-    glass, ink_c = hsv(0.5, 0.2, 0.95), hsv(rng.choice([0.62, 0.0, 0.75]), 0.9, 0.35)
+    glass, ink_c = hsv(rng.uniform(0.45, 0.55), rng.uniform(0.1, 0.3), 0.95), hsv(rng.random(), rng.uniform(0.7, 1.0), rng.uniform(0.25, 0.5))
     parts = [disc(0.38, 0.5, glass, (0, 0.25, 0), segments=32), disc(0.2, 0.18, glass, (0, 0.58, 0), segments=24), disc(0.22, 0.14, hsv(0.0, 0.0, 0.15), (0, 0.72, 0), segments=24),
              disc(0.33, 0.34, ink_c, (0, 0.2, 0), segments=28), ellipsoid((0.04, 0.07, 0.04), ink_c, (0.5, 0.07, 0.1))]
     parts.append(place(limb([(0, 0, 0), (0.12, 0.35, 0), (0.22, 0.75, 0), (0.28, 0.98, 0)], lambda u: 0.02 + 0.035 * (1 - u), hsv(0.6, 0.1, 0.98), 8), (0.15, 0.7, 0), (0, 0, -25)))
@@ -21,8 +21,8 @@ def ink(rng: random.Random):
 
 
 def iron(rng: random.Random):
-    c = rng.choice([hsv(0.58, 0.6, 0.85), hsv(0.95, 0.5, 0.9), hsv(0.0, 0.0, 0.85), hsv(0.33, 0.5, 0.75)])
-    plate = hsv(0.0, 0.0, 0.82)
+    c = hsv(rng.random(), rng.uniform(0.0, 0.7), rng.uniform(0.7, 0.95))
+    plate = hsv(0.0, 0.0, rng.uniform(0.7, 0.9))
     parts = [ellipsoid((0.55, 0.07, 0.3), plate, (0, 0.07, 0), sharp=0.55), ellipsoid((0.45, 0.2, 0.26), c, (-0.03, 0.26, 0), sharp=0.7)]
     ang = np.linspace(0, np.pi, 13)
     arch = np.stack([-0.08 + 0.22 * np.cos(ang), 0.44 + 0.2 * np.sin(ang), np.zeros_like(ang)], 1)
@@ -35,7 +35,7 @@ def iron(rng: random.Random):
 
 def igloo(rng: random.Random):
     snow = hsv(0.58, rng.uniform(0.0, 0.12), 0.98)
-    dome = ellipsoid((0.62, 0.5, 0.62), snow, (0, 0.0, 0), sharp=0.95, detail=18)
+    dome = ellipsoid((0.62, 0.66, 0.62), snow, (0, 0.0, 0), sharp=0.95, detail=18)
     keep = dome.pos[:, 1] >= -0.02
     flat = dome.pos.copy()
     flat[:, 1] = np.maximum(flat[:, 1], 0.0)   # only the upper half is a dome; the lower half is flattened onto the ground
@@ -59,7 +59,7 @@ def iguana(rng: random.Random):
     spots = rng.choice([4, 5, 6])
     stripes(body, c, hsv(0.2, 0.7, 0.35), spots, axis=0, phase=rng.uniform(0, 3), width=0.25)
     parts = [body, ellipsoid((0.2, 0.12, 0.13), c, (0.5, 0.34, 0), (0, 0, 15)), ellipsoid((0.3, 0.04, 0.12), belly, (0.02, 0.2, 0)),
-             limb([(-0.38, 0.28, 0), (-0.7, 0.24, 0.06), (-1.0, 0.12, -0.05), (-1.25, 0.05, 0.04)], lambda u: 0.1 * (1 - 0.85 * u), c, 10)]
+             limb([(-0.38, 0.28, 0), (-0.6, 0.24, 0.06), (-0.82, 0.12, -0.05), (-0.98, 0.05, 0.04)], lambda u: 0.1 * (1 - 0.85 * u), c, 10)]
     for z in (-1, 1):
         parts.append(ball(0.035, (1, 0.9, 0.2, 1), (0.6, 0.4, z * 0.1), 8))
         parts.append(ball(0.017, (0, 0, 0, 1), (0.63, 0.4, z * 0.115), 6))
@@ -68,7 +68,7 @@ def iguana(rng: random.Random):
     for k in range(9):
         parts.append(cone(0.03, 0.1 - k * 0.006, hsv(0.2, 0.7, 0.5), (0.35 - k * 0.1, 0.4 - k * 0.012, 0)))
     parts.append(ellipsoid((0.04, 0.09, 0.03), belly, (0.52, 0.2, 0)))
-    return merge(parts), [c[0], c[1], spots / 6]
+    return place(merge(parts), rotation=(0, -90, 0)), [c[0], c[1], spots / 6]
 
 
 def jeep(rng: random.Random):
@@ -109,9 +109,7 @@ def motorcycle(rng: random.Random):
     for x in (-0.5, 0.5):
         parts.append(limb(np.stack([x + 0.3 * np.cos(ang), 0.3 + 0.3 * np.sin(ang), np.zeros_like(ang)], 1), 0.05, dark, 10))
         parts.append(disc(0.08, 0.06, metal, (x, 0.3, 0), (90, 0, 0)))
-        for k in range(6):
-            a = k * math.pi / 3
-            parts.append(limb([(x, 0.3, 0), (x + 0.28 * math.cos(a), 0.3 + 0.28 * math.sin(a), 0)], 0.007, metal, 4))
+        parts.append(disc(0.26, 0.04, hsv(0, 0, 0.55), (x, 0.3, 0), (90, 0, 0)))
     parts += [ellipsoid((0.2, 0.12, 0.12), c, (0.12, 0.62, 0)), box((0.34, 0.07, 0.14), hsv(0, 0, 0.12), (-0.2, 0.6, 0), roundness=0.4), limb([(0.5, 0.3, 0), (0.38, 0.62, 0), (0.34, 0.92, 0)], 0.03, metal, 8),
               limb([(0.34, 0.92, -0.2), (0.34, 0.92, 0.2)], 0.025, dark, 8), limb([(-0.5, 0.3, 0), (-0.25, 0.42, 0), (0.0, 0.42, 0), (0.2, 0.45, 0)], 0.04, c, 8),
               ellipsoid((0.2, 0.07, 0.06), metal, (-0.18, 0.3, 0.12), (0, 0, 8)), ball(0.07, hsv(0.15, 0.4, 1.0), (0.46, 0.84, 0), 8), disc(0.09, 0.05, hsv(0.0, 0.0, 0.6), (0.0, 0.4, 0.0), (90, 0, 0))]
@@ -172,7 +170,7 @@ def pencil(rng: random.Random):
              place(disc(0.07, 0.1, hsv(0.97, 0.45, 1.0), segments=10), (-length / 2 - 0.1, 0, 0), (0, 0, 90))]
     for k in range(3):
         parts.append(place(disc(0.0725, 0.02, hsv(0, 0, 0.9), segments=10), (-length / 2 - 0.0 + k * 0.02, 0, 0), (0, 0, 90)))
-    return merge(parts), [length, c[0]]
+    return place(merge(parts), rotation=(0, 0, 40)), [length, c[0]]
 
 
 def quill(rng: random.Random):
