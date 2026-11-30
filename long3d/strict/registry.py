@@ -125,6 +125,8 @@ class VisualRegistry:
     def __init__(self, path: Path | None = None) -> None:
         self.path = Path(path) if path else None
         self.kinds: dict[str, _Kind] = {}
+        self.repeats: dict[str, int] = {}
+        self.relaxed: dict[str, int] = {}
         if self.path and self.path.is_file():
             self._load()
 
@@ -163,6 +165,7 @@ class VisualRegistry:
             passing = [(d, i) for d, i in scored if d >= base_threshold * factor]
             if passing:
                 best_d, best_i = max(passing)
+                self.relaxed[name] = self.relaxed.get(name, 0) + 1
                 logger.debug("visual_threshold_relaxed kind=%s step=%d factor=%.2f distance=%.3f", name, step, factor, best_d)
                 vec, dh, key, payload = pool[best_i]
                 if record:
@@ -170,6 +173,7 @@ class VisualRegistry:
                 return Drawn(payload, vec, dh, draws, step, False, best_d)
         # Nothing acceptable exists: the last, logged repeat (the caller counts it and may reject the video instead).
         vec, dh, key, payload = make(rng)
+        self.repeats[name] = self.repeats.get(name, 0) + 1
         logger.warning("visual_repeat_fallback kind=%s draws=%d", name, draws)
         return Drawn(payload, vec, dh, draws + 1, len(RELAX_STEPS) - 1, True, 0.0)
 

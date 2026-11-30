@@ -360,3 +360,4 @@ def draw_object(registry, rng: random.Random, word: str, threshold: float = 0.2)
 
 from . import batches  # noqa: E402,F401  (registers the batch generators)
 from . import batch2  # noqa: E402,F401
+from . import batch3  # noqa: E402,F401
