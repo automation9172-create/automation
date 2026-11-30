@@ -108,7 +108,7 @@ jobs:
 
       - name: Report skipped recovery run
         if: steps.slot.outputs.needed != 'true'
-        run: echo "Nothing to do for slot ${{ steps.slot.outputs.slot_name }}: ${{ steps.slot.outputs.reason }}"
+        run: 'echo "Nothing to do for slot ${{ steps.slot.outputs.slot_name }}: ${{ steps.slot.outputs.reason }}"'
 
       - name: Restore Git LFS object cache
         if: steps.slot.outputs.needed == 'true'
