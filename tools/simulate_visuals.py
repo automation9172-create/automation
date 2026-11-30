@@ -86,8 +86,11 @@ def simulate(videos: int, seed: int = 1, verbose: bool = True, fonts: list[Path]
         made.update(video(registry, rng, report, fonts, share))
         for key in ("generated", "draws", "retries", "relaxations", "repeat_fallbacks", "generated_objects"):
             setattr(total, key, getattr(total, key) + getattr(report, key))
-        if verbose and (n + 1) % 100 == 0:
-            print(f"  {n + 1} videos, {sum(made.values())} elements, {time.time() - started:.0f}s, repeats so far {sum(registry.repeats.values())}", flush=True)
+        if verbose and (n + 1) % 25 == 0:
+            so_far: Counter = Counter()
+            for kind, count in registry.repeats.items():
+                so_far[group(kind)] += count
+            print(f"  {n + 1} videos, {time.time() - started:.0f}s, repeats so far {dict(so_far)} of {dict(made)}", flush=True)
     by_group: Counter = Counter()
     for kind, count in registry.repeats.items():
         by_group[group(kind)] += count

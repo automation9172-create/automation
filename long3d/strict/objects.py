@@ -89,7 +89,7 @@ def orange(rng: random.Random):
 
 
 def lemon(rng: random.Random):
-    length, girth = rng.uniform(0.9, 1.2), rng.uniform(0.7, 0.9)
+    length, girth = rng.uniform(0.88, 1.0), rng.uniform(0.82, 0.95)
     t = np.linspace(0, 1, 28)
     profile = np.stack([0.5 * girth * np.sin(np.pi * t) ** 0.75 + 0.0, (t - 0.5) * length], 1)
     profile[0, 0] = profile[-1, 0] = 0.0
@@ -253,7 +253,7 @@ def cake(rng: random.Random):
 
 
 def banana(rng: random.Random):
-    curve, length = rng.uniform(1.0, 1.4), rng.uniform(0.8, 1.0)
+    curve, length = rng.uniform(1.1, 1.5), rng.uniform(0.62, 0.78)
     t = np.linspace(0, 1, 26)
     a = (t - 0.5) * curve * 1.8
     path = np.stack([np.sin(a) * length * 0.55, (1 - np.cos(a)) * length * 0.9, np.zeros_like(t)], 1)
