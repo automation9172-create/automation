@@ -94,8 +94,8 @@ def windmill(rng: random.Random):
 
 
 def xenops(rng: random.Random):
-    brown, belly, bill = hsv(0.07, 0.55, 0.45), hsv(0.09, 0.3, 0.8), hsv(0.1, 0.3, 0.75)
-    spec = dict(size=(0.3, 0.2, 0.17), body=brown, belly=belly, head=0.11, beak=bill, wing=hsv(0.06, 0.6, 0.32), tail=hsv(0.03, 0.7, 0.4), leg=hsv(0.09, 0.2, 0.55), neck=0.0, leg_len=0.26, tilt=10)
+    brown, belly, bill = hsv(rng.uniform(0.05, 0.1), rng.uniform(0.4, 0.65), rng.uniform(0.35, 0.55)), hsv(0.09, rng.uniform(0.2, 0.4), rng.uniform(0.7, 0.9)), hsv(0.1, 0.3, rng.uniform(0.65, 0.85))
+    spec = dict(size=(rng.uniform(0.27, 0.33), rng.uniform(0.18, 0.22), rng.uniform(0.15, 0.19)), body=brown, belly=belly, head=0.11, beak=bill, wing=hsv(0.06, 0.6, 0.32), tail=hsv(0.03, 0.7, 0.4), leg=hsv(0.09, 0.2, 0.55), neck=0.0, leg_len=0.26, tilt=10)
     return bird(rng, spec), [brown[2], belly[2]]
 
 
