@@ -51,7 +51,7 @@ def letter_with_eyes(mesh: Mesh, seed: int) -> Mesh:
     centre = float(np.median(band[:, 0]))
     rng = np.random.default_rng(seed)
     size = float(rng.uniform(0.045, 0.065)) * height
-    from shorts_engine.g3d import primitives
+    from .g3d import primitives
     from .g3d.mesh import merge, transform
     parts = [mesh]
     for sign in (-1, 1):
