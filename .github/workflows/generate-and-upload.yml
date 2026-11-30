@@ -183,7 +183,7 @@ jobs:
         timeout-minutes: 2
         run: python -m phonics_engine.youtube_upload check-auth
 
-      - name: Merge the other repositories' originality ledgers (no repeats across the fleet)
+      - name: Merge the other repositories' originality ledgers, visual registries and footage windows (no repeats across the fleet)
         if: steps.slot.outputs.needed == 'true'
         run: python -m phonics_engine.failover sync-history --project-root . --repository "$GITHUB_REPOSITORY"
 
@@ -210,7 +210,7 @@ jobs:
         run: |
           git config user.name "phonics-history-bot"
           git config user.email "phonics-history-bot@users.noreply.github.com"
-          git add -f .phonics_work/content_history.json .phonics_work/content_history.backup.json
+          git add -f .phonics_work/content_history.json .phonics_work/content_history.backup.json .phonics_work/visual_registry.npz .phonics_work/footage_windows.json
           if ! git diff --cached --quiet; then
             git commit -m "chore: preserve phonics originality history [skip ci]"
             for ATTEMPT in 1 2 3 4 5; do

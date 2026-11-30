@@ -172,3 +172,44 @@ def test_main_renderer_falls_back_to_flat_when_3d_is_missing(monkeypatch):
     monkeypatch.setitem(sys.modules, "long3d.assembler", None)
     chosen = engine_main._make_renderer(config=type("C", (), {"resolution": (1920, 1080)})(), media=None, logger=logging.getLogger("t"), root=ROOT)
     assert type(chosen).__name__ == "VideoAssembler"
+
+
+def test_peer_visual_registries_and_footage_windows_are_merged(tmp_path):
+    import random
+
+    from long3d.strict.registry import VisualRegistry
+    from long3d.strict.shapes import draw_shape
+
+    root = make_root(tmp_path)
+    peer_dir = tmp_path / "peer"
+    peer_dir.mkdir()
+    peer = VisualRegistry(peer_dir / "reg.npz")
+    rng = random.Random(1)
+    for _ in range(12):
+        draw_shape(peer, rng, "star")
+    peer.save()
+    blob = (peer_dir / "reg.npz").read_bytes()
+
+    class Visuals(FakeResponse):
+        def __init__(self, status, body="", content=b""):
+            super().__init__(status, body)
+            self.content = content
+
+    class Peers:
+        def get(self, url, headers=None, timeout=None):
+            if url.endswith("visual_registry.npz"):
+                return Visuals(200, content=blob)
+            if url.endswith("footage_windows.json"):
+                return Visuals(200, json.dumps({"clip": [[0.0, 5.5]]}))
+            return Visuals(404)
+
+    added = failover.merge_visuals(root, {FLEET[1]: "t"}, FLEET[0], session=Peers())
+    assert added == 12
+    assert VisualRegistry(root / ".phonics_work" / "visual_registry.npz").count("shape:star") == 12
+    assert json.loads((root / ".phonics_work" / "footage_windows.json").read_text())["clip"] == [[0.0, 5.5]]
+    assert failover.merge_visuals(root, {FLEET[1]: "t"}, FLEET[0], session=Peers()) == 0   # merging twice adds nothing
+
+
+def test_workflow_persists_the_registry_with_the_ledger():
+    text = (ROOT / ".github" / "workflows" / "generate-and-upload.yml").read_text(encoding="utf-8")
+    assert "visual_registry.npz" in text and "footage_windows.json" in text

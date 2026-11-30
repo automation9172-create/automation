@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import colorsys
 import hashlib
+import json
 import os
+import random
 from pathlib import Path
 import subprocess
 import time
@@ -19,13 +21,16 @@ import numpy as np
 from phonics_engine.simple_renderer import SimpleVideoAssembler
 from .g3d.camera import camera_at, sample_camera
 from .g3d.gl import GL
-from .g3d.inflate import add_googly_eyes, inflate_image, letter_picture, load_picture, sample_inflate
+from .g3d.inflate import add_googly_eyes, inflate_image, letter_picture, sample_inflate
 from .g3d.material import Material
 from .g3d.mesh import Mesh
 from .g3d.motion import STYLES, DanceGenome, pose_at, sample_dance, spring_pop
 from .g3d.overlay import TextBank, readable_colours
 from .g3d.stage import Ambient, sample_stage
 from .g3d.toy import ToyRenderer
+from .strict.footage import FootageWindows, source_key
+from .strict.registry import VideoReport, VisualRegistry
+from .strict.scene_assets import ICON_FAMILIES, ambient_meshes, icon_mesh, object_mesh
 from .g3d.xform import compose, rot, scale, translate
 
 SLOTS = [-2.55, 0.0, 2.55]
@@ -78,6 +83,12 @@ class Gl3DAssembler(SimpleVideoAssembler):
         self.scene_log: list[str] = []
         # Software OpenGL on a CI runner can be slow: once the 3D scenes have used this many seconds, the rest of the
         # lesson is rendered with the engine's own flat renderer, so a run never overruns its time limit.
+        self.registry = VisualRegistry(Path(self.root) / ".phonics_work" / "visual_registry.npz")
+        self.windows = FootageWindows(Path(self.root) / ".phonics_work" / "footage_windows.json")
+        self.report = VideoReport()
+        self._rng = random.Random()
+        self._ambient: list = []
+        self._objects: dict[int, Mesh] = {}
         self._budget = float(os.environ.get("LONG3D_BUDGET_SECONDS", "2400"))
         self._spent = 0.0
         self._disabled = False
@@ -98,13 +109,27 @@ class Gl3DAssembler(SimpleVideoAssembler):
     def render(self, plan, pixabay):
         first = plan.educational_scenes[0].visual_seed if plan.educational_scenes else 1
         self._video_seed = int(hashlib.sha256(f"{first}-{len(plan.educational_scenes)}-{plan.background_path.name}".encode()).hexdigest()[:8], 16)
-        return super().render(plan, pixabay)
+        self._rng = random.Random(self._video_seed)
+        self.report = VideoReport()
+        self._objects = {}
+        self._ambient = ambient_meshes(self.registry, self.report, self._rng, self._video_seed)
+        try:
+            return super().render(plan, pixabay)
+        finally:
+            self.registry.save()
+            self.windows.save()
+            logs = Path(self.root) / "logs"
+            logs.mkdir(exist_ok=True)
+            summary = self.report.summary()
+            (logs / f"visual_report_{self._video_seed:08x}.json").write_text(json.dumps({**summary, "notes": self.report.notes}, indent=2), encoding="utf-8")
+            self.logger.info("strict_visual_report %s", summary)
 
     def _render_educational_segment(self, scene, background_path, output_path) -> None:
         if self._disabled or self._spent > self._budget:
             if not self._disabled:
                 self.logger.warning("3d_time_budget_used_switching_to_flat_renderer spent=%.0fs budget=%.0fs", self._spent, self._budget)
                 self._disabled = True
+            self._flat_fallback(scene, "3D unavailable or over its time budget")
             super()._render_educational_segment(scene, background_path, output_path)
             return
         started = time.time()
@@ -112,6 +137,7 @@ class Gl3DAssembler(SimpleVideoAssembler):
             self._render_3d_scene(scene, output_path)
         except Exception as exc:  # noqa: BLE001 - never lose a scene: fall back to the engine's own flat renderer
             self.logger.warning("3d_scene_failed_using_flat_renderer index=%s error=%s", scene.index, exc)
+            self._flat_fallback(scene, "3D scene failed")
             if self._gl is None:   # no OpenGL at all: do not retry it for every scene
                 self._disabled = True
             super()._render_educational_segment(scene, background_path, output_path)
@@ -149,8 +175,11 @@ class Gl3DAssembler(SimpleVideoAssembler):
             else inflate_image(letter_picture(scene.letter.upper(), font, upper_rgb), letter_params, seed, 1.0, res=200)
         lower = inflate_image(letter_picture(scene.letter.lower(), font, lower_rgb), sample_inflate(seed + 9, eyes=False), seed, 1.0, res=200)
         lower = letter_with_eyes(lower, seed + 1) if scene.letter_has_eyes else lower
-        toy_mesh = inflate_image(load_picture(scene.asset.png_path), sample_inflate(seed, eyes=None), seed, 1.0)
-        gpu_u, gpu_l, gpu_o, gpu_amb = upload(upper), upload(lower), upload(toy_mesh), upload(ambient.mesh)
+        toy_mesh, _generated = object_mesh(self.registry, self.report, self._rng, scene.asset.name, scene.asset.png_path, seed, bool(seed % 2))
+        self._objects[scene.index] = toy_mesh
+        badge, badge_material = icon_mesh(self.registry, self.report, self._rng, ICON_FAMILIES[scene.index % len(ICON_FAMILIES)], seed + 3)
+        gpu_u, gpu_l, gpu_o, gpu_badge = upload(upper), upload(lower), upload(toy_mesh), upload(badge)
+        gpu_amb_list = [(upload(m), mat) for m, mat in self._ambient]
 
         def fit(mesh: Mesh, height: float, width: float) -> float:
             size = mesh.size()
@@ -188,9 +217,13 @@ class Gl3DAssembler(SimpleVideoAssembler):
                 toy.set_camera(view, proj, eye)
                 gl.begin((*stage.mid, 1.0))
                 toy.draw_sky(stage.top, stage.mid, stage.bot, stage.horizon, stage.glow, stage.glow_col, stage.layers, t)
-                for item in ambient.items:
+                for number, item in enumerate(ambient.items):
                     x, y, z, spin = ambient.placement(item, t)
-                    toy.draw(gpu_amb, compose(translate(x, y, z), rot("y", spin), scale(item.size)), ambient.material(item))
+                    gpu_a, mat_a = gpu_amb_list[number % len(gpu_amb_list)]
+                    toy.draw(gpu_a, compose(translate(x, y, z), rot("y", spin), scale(item.size)), mat_a)
+                badge_scale = spring_pop(t - reveal["O"] - 0.2) * 0.7
+                if badge_scale > 0.01:
+                    toy.draw(gpu_badge, compose(translate(3.1, 3.2 + 0.08 * np.sin(t * 4), 0.4), rot("z", 8 * np.sin(t * 2)), scale(badge_scale)), badge_material)
                 shadows = []
                 for role in ("U", "O", "L"):
                     u = t - reveal[role]
@@ -226,6 +259,89 @@ class Gl3DAssembler(SimpleVideoAssembler):
             for gpu in meshes:
                 gpu.release()
         self.scene_log.append(f"{scene.index}:{scene.letter}:{scene.asset.name}:{[r for r in roles]}")
+
+
+    def _flat_fallback(self, scene, reason: str) -> None:
+        """The flat renderer draws the stored picture: allowed only as a counted repeat (or refused when STRICT_REJECT=1)."""
+        self.report.stored_pictures += 1
+        self.report.notes.append(f"flat renderer used for scene {scene.index} ({scene.asset.name}): {reason}")
+        if os.environ.get("STRICT_REJECT") == "1":
+            raise RuntimeError(f"strict mode: scene {scene.index} would use a stored picture ({reason}); slot skipped")
+
+    # ── strict footage policy ────────────────────────────────────────────────────────────
+    def _render_real_video_segment(self, source, scene, visual, output_path) -> None:
+        """Show only a never-used window of the clip; if the clip has none left, the generated macro shot takes the slot."""
+        from phonics_engine.media import MediaError
+
+        key = source_key(Path(source))
+        start = self.windows.fresh_start(key, self.media.probe_duration(Path(source)), scene.duration)
+        if start is None:
+            raise MediaError(f"no unused window left in {Path(source).name}; using the generated macro shot")
+        duration = scene.duration
+        fade = self.config.visual_fade_seconds
+        command = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-filter_threads", "2", "-filter_complex_threads", "2", "-threads", "2",
+                   "-stream_loop", "-1", "-ss", f"{start:.3f}", "-i", str(source)] + self._silent_input()
+        filters = [
+            f"[0:v]setpts=PTS-STARTPTS,scale={self.width}:{self.height}:force_original_aspect_ratio=increase,crop={self.width}:{self.height},fps={self.config.fps},"
+            f"fade=t=in:st=0:d={fade:.3f},fade=t=out:st={max(0, duration - fade):.3f}:d={fade:.3f},format=yuv420p[video]",
+            f"[1:a]atrim=duration={duration:.3f},aresample={self.config.audio_sample_rate},aformat=channel_layouts=stereo[audio]",
+        ]
+        command += ["-filter_complex", ";".join(filters), "-map", "[video]", "-map", "[audio]", "-t", f"{duration:.3f}"] + self._encode_args() + [str(output_path)]
+        self.media.run(command, f"Rendering fresh footage window {start:.1f}s of {Path(source).name} for {scene.asset.display_name}", timeout_seconds=self.config.ffmpeg_scene_timeout_seconds)
+        self.windows.claim(key, start, duration)
+        self.report.footage_fresh += 1
+
+    def _render_png_fallback(self, scene, background, output_path) -> None:
+        """Strict mode never shows a stored picture here: the slot gets our own generated 3D macro shot of the object."""
+        try:
+            self._render_macro_scene(scene, output_path)
+            self.report.macro_shots += 1
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("macro_shot_failed_using_flat_fallback index=%s error=%s", scene.index, exc)
+            super()._render_png_fallback(scene, background, output_path)
+
+    def _render_macro_scene(self, scene, output_path: Path) -> None:
+        gl, toy, _texts = self._context()
+        stage = sample_stage(self._video_seed + 1000 + scene.index)
+        toy.set_lights(stage.lights)
+        mesh = self._objects.get(scene.index)
+        if mesh is None:
+            mesh, _ = object_mesh(self.registry, self.report, self._rng, scene.asset.name, scene.asset.png_path, scene.index, False)
+        gpu = toy.upload(mesh)
+        size = mesh.size()
+        fit = 2.6 / float(max(size[1], size[0] * 0.8))
+        duration, fps = scene.duration, self.config.fps
+        command = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{self.width}x{self.height}", "-r", str(fps), "-i", "-"]
+        command += self._silent_input()
+        fade = self.config.visual_fade_seconds
+        filters = [f"[0:v]vflip,format=yuv420p,fade=t=in:st=0:d={fade:.3f},fade=t=out:st={max(0, duration - fade):.3f}:d={fade:.3f}[video]",
+                   f"[1:a]atrim=duration={duration:.3f},aresample={self.config.audio_sample_rate},aformat=channel_layouts=stereo[audio]"]
+        command += ["-filter_complex", ";".join(filters), "-map", "[video]", "-map", "[audio]", "-t", f"{duration:.3f}"] + self._encode_args() + [str(output_path)]
+        proc = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        rng = random.Random(self._video_seed + scene.index)
+        sweep, start_angle, lift = rng.uniform(0.6, 1.6), rng.uniform(-1.0, 1.0), rng.uniform(0.2, 1.2)
+        try:
+            for frame in range(int(duration * fps)):
+                t = frame / fps
+                angle = start_angle + sweep * t / duration
+                dist = 3.4 - 0.7 * t / duration
+                eye = (dist * np.sin(angle), 0.8 + lift * 0.5, dist * np.cos(angle))
+                from .g3d.gl import look_at, perspective
+                toy.set_camera(look_at(eye, (0.0, 0.1, 0.0)), perspective(34, self.width / self.height, 0.1, 100.0), eye)
+                gl.begin((*stage.mid, 1.0))
+                toy.draw_sky(stage.top, stage.mid, stage.bot, stage.horizon, stage.glow, stage.glow_col, stage.layers, t)
+                toy.draw(gpu, compose(translate(0, 0.3 + 0.05 * np.sin(t * 2), 0), rot("y", 40 * t), scale(fit)), Material(spec=0.6))
+                toy.draw_floor(stage.floor, stage.floor2, stage.floor_kind, stage.floor_scale, stage.floor_reflect, shadows=[(0.0, 0.0, 1.2, 0.3)])
+                gl.end()
+                proc.stdin.write(gl.read_rgba().tobytes())
+            proc.stdin.close()
+            err = proc.stderr.read()
+            if proc.wait() != 0:
+                raise RuntimeError("ffmpeg failed: " + err.decode(errors="replace")[-300:])
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            gpu.release()
 
 
 def luminance_dark(rgb: tuple[float, float, float]) -> bool:

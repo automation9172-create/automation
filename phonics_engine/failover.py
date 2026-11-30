@@ -33,6 +33,8 @@ LEAD_HOURS = 4
 STANDBY_DELAY_HOURS = (0, 2, 3)  # rank 0 = owner, 1 = first standby, 2 = second standby
 RECEIPT_FILES = (".phonics_work/youtube_upload_history.json", ".phonics_work/youtube_upload_history.backup.json")
 CONTENT_FILES = (".phonics_work/content_history.json", ".phonics_work/content_history.backup.json")
+REGISTRY_FILE = ".phonics_work/visual_registry.npz"
+WINDOWS_FILE = ".phonics_work/footage_windows.json"
 
 
 @dataclass(frozen=True)
@@ -110,6 +112,68 @@ def own_entries(root: Path) -> list[dict]:
             if isinstance(payload, dict) and isinstance(payload.get("entries"), list):
                 found.extend(e for e in payload["entries"] if isinstance(e, dict))
     return found
+
+
+def fetch_peer_bytes(repository: str, relative: str, token: str, *, session=None) -> tuple[str, bytes | None]:
+    """('ok', bytes) | ('missing', None) | ('unknown', None): like fetch_peer_file for binary files."""
+    import requests
+
+    client = session or requests
+    try:
+        response = client.get(
+            f"https://api.github.com/repos/{repository}/contents/{relative}",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github.raw+json", "X-GitHub-Api-Version": "2022-11-28"},
+            timeout=(8, 60),
+        )
+    except requests.RequestException:
+        return "unknown", None
+    if response.status_code == 404:
+        return "missing", None
+    return ("ok", response.content) if response.status_code == 200 else ("unknown", None)
+
+
+def merge_visuals(root: Path, tokens: dict[str, str], repository: str, *, session=None) -> int:
+    """Union the peers' visual registries (every generated element ever used) and footage windows into this repository's copy,
+    so three repositories never repeat each other's visuals. Returns the number of registry elements added."""
+    import io
+
+    import numpy as np
+
+    from long3d.strict.registry import VisualRegistry
+
+    root = Path(root)
+    fleet = load_fleet(root)
+    local_path = root / REGISTRY_FILE
+    registry = VisualRegistry(local_path)
+    added = 0
+    windows_path = root / WINDOWS_FILE
+    windows = json.loads(windows_path.read_text(encoding="utf-8")) if windows_path.is_file() else {}
+    for peer in fleet:
+        if peer == repository or not tokens.get(peer):
+            continue
+        status, blob = fetch_peer_bytes(peer, REGISTRY_FILE, tokens[peer], session=session)
+        if status == "ok" and blob:
+            with np.load(io.BytesIO(blob)) as data:
+                for name in {key.split("|")[0] for key in data.files}:
+                    vectors, hashes = data[f"{name}|v"].astype(np.float32), data[f"{name}|h"]
+                    store = registry.kind(name, vectors.shape[1])
+                    have = set(store.hashes)
+                    for vec, value in zip(vectors, hashes):
+                        if int(value) not in have:
+                            store.add(vec, int(value), np.round(vec, 3).tobytes())
+                            have.add(int(value))
+                            added += 1
+        status, payload = fetch_peer_file(peer, WINDOWS_FILE, tokens[peer], session=session)
+        if status == "ok" and isinstance(payload, dict):
+            for key, spans in payload.items():
+                mine = windows.setdefault(key, [])
+                mine.extend(span for span in spans if span not in mine)
+    if added:
+        registry.save()
+    if windows:
+        windows_path.parent.mkdir(parents=True, exist_ok=True)
+        windows_path.write_text(json.dumps(windows, separators=(",", ":")), encoding="utf-8")
+    return added
 
 
 def fetch_peer_file(repository: str, relative: str, token: str, *, session=None) -> tuple[str, dict | None]:
@@ -236,6 +300,7 @@ def _main(argv: list[str] | None = None) -> int:
     tokens = parse_tokens(os.environ.get("PEER_TOKENS"))
     if args.command == "sync-history":
         print(f"added={merge_histories(Path(args.project_root), tokens, args.repository)}")
+        print(f"visuals_added={merge_visuals(Path(args.project_root), tokens, args.repository)}")
         return 0
     decision = decide(Path(args.project_root), args.repository, args.schedule, tokens=tokens)
     print(f"needed={'true' if decision.run else 'false'}")

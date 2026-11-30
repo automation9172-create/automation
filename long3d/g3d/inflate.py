@@ -163,10 +163,6 @@ def add_googly_eyes(mesh: Mesh, seed: int) -> Mesh:
     return out
 
 
-def load_picture(path: Path) -> np.ndarray:
-    return np.asarray(Image.open(path).convert("RGBA"))
-
-
 def find_font(project_root: Path | None = None) -> Path:
     """An OFL font from fonts/ if present, otherwise DejaVu Sans Bold (runner) or Arial Bold (Windows)."""
     candidates: list[Path] = []
