@@ -117,8 +117,8 @@ def test_generated_objects_are_different_every_time_and_well_formed():
 
 
 def test_words_without_a_generator_report_it():
-    assert has_generator("Apple") and not has_generator("giraffe")
-    assert draw_object(VisualRegistry(), random.Random(1), "giraffe") is None
+    assert has_generator("Apple") and not has_generator("no_such_word_xyz")
+    assert draw_object(VisualRegistry(), random.Random(1), "no_such_word_xyz") is None
 
 
 def test_generated_object_is_registered_and_has_a_hash():
