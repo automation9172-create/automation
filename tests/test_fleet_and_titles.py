@@ -57,11 +57,10 @@ def test_every_slot_has_exactly_one_owner_and_two_ordered_standbys():
         assert times == sorted(times)
 
 
-def test_workflow_is_paused_but_the_slot_table_can_still_produce_the_schedule():
+def test_workflow_schedule_matches_the_slot_table():
     text = (ROOT / ".github" / "workflows" / "generate-and-upload.yml").read_text(encoding="utf-8")
-    assert not re.findall(r'cron: "([^"]+)"', text), "daily uploads must stay paused until the owner enables them"
-    assert "\n  schedule:" not in text and "2099-01-01" in text
-    assert len(failover.all_crons()) == 15 and "failover decide" in text and "generate-shorts" not in text
+    assert re.findall(r'cron: "([^"]+)"', text) == failover.all_crons()
+    assert "generate-shorts" not in text and "failover decide" in text
 
 
 class FakeResponse:
