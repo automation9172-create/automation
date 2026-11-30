@@ -25,8 +25,11 @@ def object_mesh(registry: VisualRegistry, report: VideoReport, rng: random.Rando
         report.add(drawn)
         report.generated_objects += 1
         return (add_googly_eyes(mesh, seed) if eyes else mesh), True
-    report.notes.append(f"no generator for {key}")
-    pic = load_stored_picture(picture, f"no generator for {key}", report)
+    from . import approval
+
+    why = approval.reason_blocked(key) or ("no generator" if key not in GENERATORS else "identity check failed")
+    report.notes.append(f"{key}: {why}")
+    pic = load_stored_picture(picture, f"{key}: {why}", report)
     return inflate_image(pic, sample_inflate(seed, eyes=eyes), seed, 1.0), False
 
 

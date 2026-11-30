@@ -70,10 +70,10 @@ def test_scheduled_slots_are_exact_india_times_in_utc() -> None:
     assert _normalise_publish_at("2026-08-11T07:17:00+05:30") == "2026-08-11T01:47:00Z"
 
 
-def test_github_workflow_runs_the_fleet_schedule_and_the_authorization_check() -> None:
+def test_github_workflow_is_paused_and_keeps_the_authorization_check() -> None:
     workflow = Path(".github/workflows/generate-and-upload.yml").read_text(encoding="utf-8")
 
-    assert workflow.count('timezone: "Asia/Kolkata"') == 15
+    assert "\n  schedule:" not in workflow and "2099-01-01" in workflow   # uploads are paused
     assert "Verify unattended YouTube authorization before rendering" in workflow
 
 

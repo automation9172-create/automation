@@ -118,7 +118,7 @@ class Gl3DAssembler(SimpleVideoAssembler):
         self.registry.begin_video()
         drawn, self._stage_seed = draw_stage(self.registry, self._rng)
         self.report.add(drawn)
-        self._font_paths = available_fonts([self._find_font(i) for i in range(12) if self._find_font(i)])
+        self._font_paths = available_fonts([self._find_font(i) for i in range(12) if self._find_font(i)], self.root)
         self._ambient = ambient_meshes(self.registry, self.report, self._rng, self._video_seed)
         try:
             return super().render(plan, pixabay)

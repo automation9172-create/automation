@@ -253,7 +253,7 @@ def cake(rng: random.Random):
 
 
 def banana(rng: random.Random):
-    curve, length = rng.uniform(1.1, 1.5), rng.uniform(0.62, 0.78)
+    curve, length = rng.uniform(1.15, 1.5), rng.uniform(0.52, 0.66)
     t = np.linspace(0, 1, 26)
     a = (t - 0.5) * curve * 1.8
     path = np.stack([np.sin(a) * length * 0.55, (1 - np.cos(a)) * length * 0.9, np.zeros_like(t)], 1)
@@ -362,9 +362,11 @@ def draw_object(registry, rng: random.Random, word: str, threshold: float = 0.2)
 
     Returns (Drawn, mesh), or None when the word has no generator or no build ever passes its identity check (the caller then
     uses the stored picture and counts it as a repeat)."""
+    from . import approval
+
     key = word.casefold()
-    if key not in GENERATORS:
-        return None
+    if key not in GENERATORS or not approval.enabled(key):
+        return None   # no generator, or one still waiting for the owner's approval: the stored picture is used and counted
     failed = {"yes": False}
 
     def make(r: random.Random):

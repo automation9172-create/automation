@@ -28,8 +28,16 @@ FONT_CANDIDATES = [
 ]
 
 
-def available_fonts(extra: list[Path] | None = None) -> list[Path]:
-    paths = [Path(p) for p in (extra or [])] + [Path(p) for p in FONT_CANDIDATES]
+def project_fonts(root: Path | str | None) -> list[Path]:
+    """Every .ttf/.otf the owner placed in <root>/fonts (OFL fonts), sorted by name."""
+    folder = Path(root) / "fonts" if root else None
+    if not folder or not folder.is_dir():
+        return []
+    return sorted(p for p in folder.iterdir() if p.suffix.lower() in (".ttf", ".otf") and p.is_file())
+
+
+def available_fonts(extra: list[Path] | None = None, root: Path | str | None = None) -> list[Path]:
+    paths = project_fonts(root) + [Path(p) for p in (extra or [])] + [Path(p) for p in FONT_CANDIDATES]
     seen: list[Path] = []
     for path in paths:
         if path.is_file() and path not in seen:

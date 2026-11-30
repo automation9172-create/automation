@@ -85,7 +85,8 @@ class _Kind:
 
 
 ROLLING_WINDOW = 300          # videos: small icons and particles only have to differ from the last 300 videos
-ROLLING_PREFIXES = ("shape:",)
+ROLLING_WINDOWS = {"shape:": 300, "object:": 500, "letter:": 500}   # stages are checked against all earlier ones
+ROLLING_PREFIXES = tuple(ROLLING_WINDOWS)
 
 
 class _Rolling:
@@ -188,7 +189,8 @@ class VisualRegistry:
 
     def kind(self, name: str, dim: int):
         if name not in self.kinds:
-            self.kinds[name] = _Rolling(dim) if name.startswith(ROLLING_PREFIXES) else _Kind(dim)
+            window = next((w for prefix, w in ROLLING_WINDOWS.items() if name.startswith(prefix)), None)
+            self.kinds[name] = _Rolling(dim, window) if window else _Kind(dim)
         return self.kinds[name]
 
     def begin_video(self) -> None:

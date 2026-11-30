@@ -1,0 +1,1 @@
+# Words approved by the owner, one per line (see approval.py). Empty until the owner approves.
