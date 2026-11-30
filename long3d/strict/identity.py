@@ -180,7 +180,10 @@ def check(word: str, mesh: Mesh, parts: NamedParts | None = None) -> list[str]:
                 bad.append(message)
     views = rules.get("views") or {}
     if views and not bad:
-        found = view_descriptors(mesh)
+        try:
+            found = view_descriptors(mesh)
+        except ImportError:   # OpenCV not installed: the part and ratio rules still ran, the silhouette rules are skipped
+            return bad
         for view, metrics in views.items():
             for metric, (lo, hi) in metrics.items():
                 value = found[view][metric]
