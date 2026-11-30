@@ -165,4 +165,5 @@ def test_simulation_has_no_reused_elements():
     assert result["hash_collisions_within_4_bits"] == 0 and result["duplicate_hashes"] == 0
     assert sum(result["elements"].values()) >= 10 * 100
     assert result["repeats_by_kind"]["shape"] == 0 and result["repeats_by_kind"]["stage"] == 0
-    assert result["repeat_rate_by_kind"]["letter"] <= 0.10
+    # Letters are the known weak spot: the owner accepted up to 20% logged repeats (counted in the visual report).
+    assert result["repeat_rate_by_kind"]["letter"] <= 0.20
