@@ -35,6 +35,8 @@ jobs:
       PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
       YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
       PEER_TOKENS: ${{ secrets.PEER_TOKENS }}
+      # Read the peer repositories with this run's own token (authenticated rate limit); PEER_TOKENS is optional.
+      GITHUB_TOKEN: ${{ github.token }}
       LONG3D_BUDGET_SECONDS: "1800"
       LIBGL_ALWAYS_SOFTWARE: "1"
       YOUTUBE_CATEGORY_ID: ${{ vars.YOUTUBE_CATEGORY_ID || '27' }}

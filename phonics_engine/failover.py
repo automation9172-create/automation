@@ -258,14 +258,29 @@ def _claim_is_fresh(claim, now: datetime | None) -> bool:
     return (now or datetime.now(timezone.utc)) - when < CLAIM_TTL
 
 
-def parse_tokens(raw: str | None) -> dict[str, str]:
-    if not raw:
-        return {}
-    try:
-        value = json.loads(raw)
-    except json.JSONDecodeError:
-        return {}
-    return {str(k): str(v) for k, v in value.items()} if isinstance(value, dict) else {}
+def parse_tokens(raw: str | None, default: str | None = None) -> dict[str, str]:
+    """Per-peer tokens from PEER_TOKENS. Peers without one get ``default`` (the run's own GITHUB_TOKEN): it can read public
+    repositories at the authenticated rate limit, where anonymous reads from shared runner IPs are often throttled."""
+    tokens: dict[str, str] = {}
+    if raw:
+        try:
+            value = json.loads(raw)
+        except json.JSONDecodeError:
+            value = None
+        if isinstance(value, dict):
+            tokens = {str(k): str(v) for k, v in value.items() if v}
+    if default:
+        return _DefaultDict(default, tokens)
+    return tokens
+
+
+class _DefaultDict(dict):
+    def __init__(self, default: str, values: dict[str, str]) -> None:
+        super().__init__(values)
+        self.default = default
+
+    def get(self, key, fallback=None):  # noqa: D401 - dict.get with a fleet-wide default token
+        return super().get(key) or self.default
 
 
 def due_slots(repository: str, fleet: list[str], now: datetime) -> list[tuple[str, int, str]]:
@@ -287,7 +302,7 @@ def decide(root: Path, repository: str, cron: str | None = None, *, now: datetim
     if repository not in fleet:
         return Decision(False, "", -1, "", f"{repository} is not listed in fleet.json")
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    tokens = tokens or {}
+    tokens = {} if tokens is None else tokens
     own = own_entries(root)
     reasons = []
     for name, rank, publish_at in due_slots(repository, fleet, now):
@@ -422,7 +437,7 @@ def _main(argv: list[str] | None = None) -> int:
     if args.command == "claim":
         write_claim(Path(args.project_root), args.repository, args.publish_at)
         return 0
-    tokens = parse_tokens(os.environ.get("PEER_TOKENS"))
+    tokens = parse_tokens(os.environ.get("PEER_TOKENS"), os.environ.get("GITHUB_TOKEN"))
     if args.command == "sync-history":
         print(f"added={merge_histories(Path(args.project_root), tokens, args.repository)}")
         print(f"visuals_added={merge_visuals(Path(args.project_root), tokens, args.repository)}")

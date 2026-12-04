@@ -351,3 +351,13 @@ def test_peer_visual_registries_and_footage_windows_are_merged(tmp_path):
 def test_workflow_persists_the_registry_with_the_ledger():
     text = (ROOT / ".github" / "workflows" / "generate-and-upload.yml").read_text(encoding="utf-8")
     assert "visual_registry.npz" in text and "footage_windows.json" in text
+
+
+def test_peers_are_read_with_the_runs_own_token_when_no_peer_token_is_set(tmp_path):
+    tokens = failover.parse_tokens(None, "run-token")
+    assert tokens.get(FLEET[0]) == "run-token"
+    assert failover.parse_tokens('{"%s": "own"}' % FLEET[0], "run-token").get(FLEET[0]) == "own"
+    assert failover.parse_tokens(None, None) == {}
+    session = FakePeers()
+    failover.decide(make_root(tmp_path), FLEET[1], now=NOW, tokens=tokens, session=session)
+    assert session.headers and all(h.get("Authorization") == "Bearer run-token" for h in session.headers)
