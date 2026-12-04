@@ -19,7 +19,8 @@ class EngineConfig:
     resolution: tuple[int, int] = (1920, 1080)
     export_resolution: tuple[int, int] = (3840, 2160)
     fps: int = 30
-    pixabay_clip_duration: float = 5.5
+    # The slot after each taught word shows the engine's own 3D close-up of the object (stock footage is off).
+    pixabay_clip_duration: float = 4.0
     teacher_student_gap: float = 0.30
     scene_lead_in_seconds: float = 0.55
     post_speech_hold_seconds: float = 0.45
@@ -54,10 +55,11 @@ class EngineConfig:
     object_max_width: int = 810
     object_max_height: int = 720
 
-    # Exact provider footage is allowed for the current render only. It is
+    # Stock footage is off: third-party clips in every video read as reused content in YouTube's monetization review,
+    # so the slot gets the engine's own generated 3D close-up.  Exact provider footage can still be switched on; it is
     # written beneath the render's temporary directory and then deleted.
-    pixabay_enabled: bool = True
-    pexels_enabled: bool = True
+    pixabay_enabled: bool = False
+    pexels_enabled: bool = False
     # Provider metadata must name every word in the selected object. Anything
     # less exact falls through to that object's reviewed manual folder.
     provider_minimum_match_confidence: float = 1.0

@@ -38,6 +38,7 @@ jobs:
       # Read the peer repositories with this run's own token (authenticated rate limit); PEER_TOKENS is optional.
       GITHUB_TOKEN: ${{ github.token }}
       LONG3D_BUDGET_SECONDS: "1800"
+      LONG3D_MACRO_BUDGET_SECONDS: "1500"
       LIBGL_ALWAYS_SOFTWARE: "1"
       YOUTUBE_CATEGORY_ID: ${{ vars.YOUTUBE_CATEGORY_ID || '27' }}
       YOUTUBE_CHANNEL_KEY: ${{ vars.YOUTUBE_CHANNEL_KEY || 'youtube_primary' }}
@@ -166,8 +167,6 @@ jobs:
         if: steps.slot.outputs.needed == 'true'
         shell: bash
         run: |
-          test -n "$PIXABAY_API_KEY" || { echo "Missing PIXABAY_API_KEY"; exit 1; }
-          test -n "$PEXELS_API_KEY" || { echo "Missing PEXELS_API_KEY"; exit 1; }
           test -n "$YOUTUBE_TOKEN_JSON" || { echo "Missing YOUTUBE_TOKEN_JSON"; exit 1; }
 
       - name: Verify unattended YouTube authorization before rendering

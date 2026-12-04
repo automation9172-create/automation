@@ -16,6 +16,10 @@ AUDIO_EXTENSIONS = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg"}
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm"}
 
 
+# Misspelled recording file names that belong to a real picture (dainosaur1.mp3 is the dinosaur's voice).
+SPELLING_ALIASES = {"dainosaur": "dinosaur", "snial": "snail", "voilin": "violin"}
+
+
 def normalize_asset_name(filename: str | Path) -> str:
     """Return the shared object key, stripping a final take number only.
 
@@ -26,7 +30,8 @@ def normalize_asset_name(filename: str | Path) -> str:
 
     stem = Path(filename).stem.casefold().strip()
     stem = re.sub(r"(?:[ _-]*\d+)$", "", stem)
-    return re.sub(r"[^a-z0-9]+", "", stem)
+    key = re.sub(r"[^a-z0-9]+", "", stem)
+    return SPELLING_ALIASES.get(key, key)
 
 
 def voice_take_key(filename: str | Path) -> str:

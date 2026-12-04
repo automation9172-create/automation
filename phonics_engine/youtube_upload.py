@@ -30,11 +30,12 @@ SERIES_PLAYLIST_DESCRIPTION = (
     "animated letters, object words, and matching real-world examples for toddlers and preschoolers."
 )
 APPROVED_VIDEO_TITLES = (
-    "ABC Song - The Alphabet - ABCs & 123s - Phonics - Kids Songs & Nursery Rhymes for Children",
+    "A for Apple | ABCD Alphabet for Toddlers | Learn A to Z Letter Sounds | Phonics for Kids #abcd",
     "A for apple | अ से अनार | abcd | phonics song | ABCD learning | preschool learning video",
     "A for Apple A to Z Phonics Song | Learn the ABC | Kids Songs & Nursery Rhymes",
 )
 # Six public release slots a day (India time). Slot ownership and failover between repositories: phonics_engine/failover.py
+from . import metadata as _lesson_metadata
 from .failover import SLOT_TIMES as _FLEET_SLOT_TIMES, SLOT_ZONES as _FLEET_SLOT_ZONES, publish_time as _fleet_publish_time
 
 PUBLISH_SLOTS = dict(_FLEET_SLOT_TIMES)   # one slot table for the whole engine: phonics_engine/failover.py
@@ -276,7 +277,8 @@ def _choose_title(titles: list[str], objects: dict[str, str], previous: str | No
 
 
 def _metadata(manifest: dict, *, title_index: int = 0, root: Path | None = None, previous_title: str | None = None, rng: random.Random | None = None) -> tuple[str, str, list[str]]:
-    """Title: one random line of titles.txt (never the previous upload's). Description: description.txt, as written."""
+    """Title: one random line of titles.txt (never the previous upload's). Description: description.txt, as written,
+    followed by one line listing the words this video teaches (phonics_engine/metadata.py)."""
     objects = _primary_scene_names(manifest)
     base = Path(root) if root else Path(".")
     titles = _read_lines(base / "titles.txt") or list(APPROVED_VIDEO_TITLES)
@@ -287,6 +289,10 @@ def _metadata(manifest: dict, *, title_index: int = 0, root: Path | None = None,
         description = ""
     if not description:
         description = "Learn the English alphabet from A to Z with phonics sounds and simple words.\n\n#ABCSong #PhonicsSong #AlphabetForKids"
+    listing = _lesson_metadata.word_listing(manifest)
+    if listing:
+        description = f"{description}\n\nIn this video: {listing}"
+    description = f"{description}\n\n{_lesson_metadata.ABOUT}"[:4900]
     tags = [
         "abc song", "phonics song", "alphabet for kids", "a for apple", "preschool learning",
         "learn abc", "kindergarten", "nursery rhymes", "teacher and student voice", "a to z",

@@ -52,6 +52,7 @@ def _logger(root: Path) -> tuple[logging.Logger, Path]:
 
 def _manifest(plan) -> dict:
     return {
+        "lesson_format": plan.lesson_format,
         "estimated_duration_seconds": round(plan.estimated_duration, 3),
         "intro": str(plan.intro_path) if plan.intro_path else None,
         "background": str(plan.background_path),
@@ -129,7 +130,7 @@ def run(arguments: argparse.Namespace) -> int:
         "backgrounds", "intros", "thumbnails", "music", "objects",
         "teacher_voices", "student_voices", "video_sources", "font_variants",
         "text_colors", "border_variants", "letter_eyes", "teaching_variants",
-        "overlay_variants", "overlay_colors", "layout_variants", "motion_variants",
+        "overlay_variants", "overlay_colors", "layout_variants", "motion_variants", "formats",
     )
     usage_counts = {category: history.usage_counts(category) for category in categories}
     planner = TimelinePlanner(scanner, media, config, random.Random(config.random_seed), logger, usage_counts)

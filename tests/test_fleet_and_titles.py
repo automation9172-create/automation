@@ -17,15 +17,17 @@ NOW = datetime(2026, 12, 5, 1, 0, tzinfo=timezone.utc)  # 06:30 India; s1 releas
 
 def test_titles_file_has_the_approved_titles_and_fits_youtube():
     titles = _read_lines(ROOT / "titles.txt")
-    assert len(titles) == 6 and all(len(t) <= 100 for t in titles)
-    assert titles[0].startswith("ABC Song - The Alphabet") and "हिंदी वर्णमाला" in titles[1]
+    assert len(titles) == 4 and all(len(t) <= 100 for t in titles)
+    # no title copied from another channel and none promising songs of numbers or a Hindi alphabet the lessons lack
+    assert not any("ABCs & 123s" in t or "TWO Words" in t or "ABC & 123" in t for t in titles)
+    assert titles[-1].startswith("A for Apple | ABCD Alphabet for Toddlers")
 
 
 def test_title_is_random_never_the_previous_and_truthful():
-    titles = _read_lines(ROOT / "titles.txt")
+    titles = _read_lines(ROOT / "titles.txt") + ["B for Ball Phonics"]
     objects = {"A": "Apple", "B": "Bee", "Z": "Zebra"}
     picked = {_choose_title(titles, objects, None, random.Random(s), KNOWN) for s in range(200)}
-    assert len(picked) == 5 and not any("B for Ball" in t for t in picked)
+    assert len(picked) == 4 and not any("B for Ball" in t for t in picked)
     assert all(_choose_title(titles, objects, titles[0], random.Random(s), KNOWN) != titles[0] for s in range(100))
     assert any("B for Ball" in _choose_title(titles, {**objects, "B": "Ball"}, None, random.Random(s), KNOWN) for s in range(200))
 
@@ -35,10 +37,11 @@ def test_ordinary_wording_is_not_treated_as_a_claim():
     assert not _title_is_truthful("B for Ball", {"B": "Bee"}, KNOWN)
 
 
-def test_description_comes_from_the_file_exactly():
+def test_description_is_the_file_as_written_plus_this_videos_words():
     manifest = {"scenes": [{"letter": "A", "object": "Apple"}]}
     title, description, tags = _metadata(manifest, root=ROOT)
-    assert description == (ROOT / "description.txt").read_text(encoding="utf-8").strip()
+    assert description.startswith((ROOT / "description.txt").read_text(encoding="utf-8").strip())
+    assert "In this video: A for Apple\n\nAbout this video: an original animated phonics lesson" in description
     assert description.startswith("Welcome to a fun and colorful") and "#AIsForApple" in description and tags
 
 

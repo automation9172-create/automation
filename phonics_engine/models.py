@@ -61,3 +61,4 @@ class TimelinePlan:
     outro_duration: float
     estimated_duration: float
     thumbnail_path: Path | None = None
+    lesson_format: str = "classic"

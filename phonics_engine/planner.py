@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .assets import AssetScanner, voice_take_key
 from .config import EngineConfig
+from .formats import LessonFormat, available_formats, get_format, usable_letters
 from .media import FFmpeg, MediaError
 from .models import ClipScenePlan, EducationalScenePlan, ObjectAsset, TimelinePlan
 
@@ -125,7 +126,13 @@ class TimelinePlanner:
             return None
         return self._balanced_choice(choices, "thumbnails", self._path_key)
 
-    def build(self, matches: dict[str, list[ObjectAsset]]) -> TimelinePlan:
+    def choose_format(self, matches: dict[str, list[ObjectAsset]]) -> LessonFormat:
+        """Least-used lesson format (inverse-square weighted, so every format stays possible)."""
+        names = {letter: [asset.name for asset in assets] for letter, assets in matches.items()}
+        formats = available_formats(names)
+        return self._balanced_choice(formats, "formats", lambda fmt: fmt.key)
+
+    def build(self, matches: dict[str, list[ObjectAsset]], lesson_format: str | LessonFormat | None = None) -> TimelinePlan:
         missing = [letter for letter in sorted(matches) if not matches[letter]]
         if missing:
             raise RuntimeError("Every alphabet letter needs one PNG plus teacher/student audio. Missing: " + ", ".join(missing))
@@ -143,20 +150,36 @@ class TimelinePlanner:
         total = intro_duration
         index = 1
         round_number = 1
-        letters = list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        if isinstance(lesson_format, LessonFormat):
+            fmt = lesson_format
+        elif lesson_format:
+            fmt = get_format(lesson_format)
+        else:
+            fmt = self.choose_format(matches)
+        candidates = {letter: [asset for asset in matches[letter] if asset.name in fmt.words_for(letter, [a.name for a in matches[letter]])] for letter in matches}
+        letters = list(usable_letters(fmt, {letter: [asset.name for asset in assets] for letter, assets in candidates.items()}))
+        if not letters:
+            raise RuntimeError(f"lesson format {fmt.key} has no usable letters")
+        # One round = every letter of the format, each shown with up to words_per_letter different words in a row.
+        slots = [letter for letter in letters for _ in range(fmt.words_per_letter)]
+        round_used: dict[str, list[ObjectAsset]] = defaultdict(list)
 
         while total < target and round_number <= self.config.maximum_rounds:
-            for letter in letters:
-                pool = [asset for asset in matches[letter] if asset not in used_by_letter[letter]]
+            round_used.clear()
+            for letter in slots:
+                pool = [asset for asset in candidates[letter] if asset not in used_by_letter[letter] and asset not in round_used[letter]]
                 if not pool:
-                    used_by_letter[letter].clear()
-                    pool = matches[letter]
+                    if round_used[letter] and len(round_used[letter]) >= len(candidates[letter]):
+                        continue   # this letter has fewer words than words_per_letter: never repeat a word back to back
+                    used_by_letter[letter] = list(round_used[letter])
+                    pool = [asset for asset in candidates[letter] if asset not in round_used[letter]]
                 asset = self._balanced_choice(
                     pool,
                     "objects",
                     lambda candidate: f"{candidate.letter}:{candidate.name}".casefold(),
                 )
                 used_by_letter[letter].append(asset)
+                round_used[letter].append(asset)
                 teacher, student = self._choose_pair(asset)
                 teacher_duration = self._duration(teacher)
                 student_duration = self._duration(student)
@@ -200,4 +223,4 @@ class TimelinePlanner:
         echo_indexes = set(self.rng.sample(range(len(education)), echo_count)) if echo_count else set()
         education = [replace(scene, teacher_echo=position in echo_indexes) for position, scene in enumerate(education)]
         outro = self.config.ending_duration_seconds if self.config.outro_enabled else 0.0
-        return TimelinePlan(intro_path, intro_duration, background, music, tuple(education), tuple(clips), outro, total + outro, thumbnail)
+        return TimelinePlan(intro_path, intro_duration, background, music, tuple(education), tuple(clips), outro, total + outro, thumbnail, fmt.key)

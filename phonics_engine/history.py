@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
+from .formats import DEFAULT_FORMAT, required_distance
 from .models import TimelinePlan
 
 
@@ -135,18 +136,27 @@ class ContentHistory:
             first_by_letter.setdefault(scene.letter, scene)
         return [first_by_letter[letter] for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if letter in first_by_letter]
 
+    @staticmethod
+    def _format_prefix(plan: TimelinePlan) -> str:
+        """Classic A-Z routes keep their historical keys; every other lesson format has its own route space."""
+        fmt = getattr(plan, "lesson_format", DEFAULT_FORMAT) or DEFAULT_FORMAT
+        return "" if fmt == DEFAULT_FORMAT else f"{fmt}|"
+
     def object_route(self, plan: TimelinePlan) -> list[str]:
-        return [f"{scene.letter}:{scene.asset.name}".casefold() for scene in self._primary_scenes(plan)]
+        prefix = self._format_prefix(plan)
+        return [f"{prefix}{scene.letter}:{scene.asset.name}".casefold() for scene in self._primary_scenes(plan)]
 
     def content_route(self, plan: TimelinePlan) -> list[str]:
+        prefix = self._format_prefix(plan)
         return [
-            f"{scene.letter}:{scene.asset.name}:{Path(scene.teacher_audio).name}:{Path(scene.student_audio).name}:lesson{scene.teaching_variant}".casefold()
+            f"{prefix}{scene.letter}:{scene.asset.name}:{Path(scene.teacher_audio).name}:{Path(scene.student_audio).name}:lesson{scene.teaching_variant}".casefold()
             for scene in self._primary_scenes(plan)
         ]
 
     def visual_route(self, plan: TimelinePlan) -> list[str]:
+        prefix = self._format_prefix(plan)
         return [
-            (
+            prefix + (
                 f"{scene.letter}:font{scene.font_variant}:"
                 f"color{scene.text_color_variant}:border{scene.border_variant}:"
                 f"eyes{int(scene.letter_has_eyes)}:overlay{scene.overlay_variant}:"
@@ -172,6 +182,10 @@ class ContentHistory:
         object_route = self.object_route(plan)
         content_route = self.content_route(plan)
         visual_route = self.visual_route(plan)
+        fmt = getattr(plan, "lesson_format", DEFAULT_FORMAT)
+        minimum_object_distance = required_distance(minimum_object_distance, fmt, len(object_route))
+        minimum_content_distance = required_distance(minimum_content_distance, fmt, len(content_route))
+        minimum_visual_distance = required_distance(minimum_visual_distance, fmt, len(visual_route))
         closest_object = len(object_route)
         closest_content = len(content_route)
         closest_visual = len(visual_route)
@@ -259,6 +273,7 @@ class ContentHistory:
             "overlay_colors": [str(scene.overlay_color_variant) for scene in plan.educational_scenes],
             "layout_variants": [str(scene.layout_variant) for scene in plan.educational_scenes],
             "motion_variants": [str(scene.motion_variant) for scene in plan.educational_scenes],
+            "formats": [getattr(plan, "lesson_format", DEFAULT_FORMAT) or DEFAULT_FORMAT],
         }
         for category, values in assets.items():
             counts = Counter(self._usage.get(category, {}))
@@ -272,6 +287,7 @@ class ContentHistory:
                 "content_route": self.content_route(plan),
                 "visual_route": self.visual_route(plan),
                 "originality_distances": distances,
+                "lesson_format": getattr(plan, "lesson_format", DEFAULT_FORMAT) or DEFAULT_FORMAT,
                 "channel": channel,
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "output": str(output_path.resolve()),

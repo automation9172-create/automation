@@ -96,6 +96,9 @@ class Gl3DAssembler(SimpleVideoAssembler):
         self._budget = float(os.environ.get("LONG3D_BUDGET_SECONDS", "2400"))
         self._spent = 0.0
         self._disabled = False
+        # The 3D close-ups that replace stock footage get their own budget; past it the slot uses the flat object shot.
+        self._macro_budget = float(os.environ.get("LONG3D_MACRO_BUDGET_SECONDS", "1500"))
+        self._macro_spent = 0.0
 
     # one GL context per run; meshes are uploaded per scene and released after it
     def _context(self) -> tuple[GL, ToyRenderer, TextBank]:
@@ -318,12 +321,19 @@ class Gl3DAssembler(SimpleVideoAssembler):
 
     def _render_png_fallback(self, scene, background, output_path) -> None:
         """Strict mode never shows a stored picture here: the slot gets our own generated 3D macro shot of the object."""
+        if self._disabled or self._macro_spent > self._macro_budget:
+            self.report.notes.append(f"close-up {scene.index} ({scene.asset.name}) used the flat object shot: 3D close-up budget used")
+            super()._render_png_fallback(scene, background, output_path)
+            return
+        started = time.time()
         try:
             self._render_macro_scene(scene, output_path)
             self.report.macro_shots += 1
         except Exception as exc:  # noqa: BLE001
             self.logger.warning("macro_shot_failed_using_flat_fallback index=%s error=%s", scene.index, exc)
             super()._render_png_fallback(scene, background, output_path)
+        finally:
+            self._macro_spent += time.time() - started
 
     def _render_macro_scene(self, scene, output_path: Path) -> None:
         gl, toy, _texts = self._context()
@@ -347,12 +357,16 @@ class Gl3DAssembler(SimpleVideoAssembler):
         proc = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         rng = random.Random(self._video_seed + scene.index)
         sweep, start_angle, lift = rng.uniform(0.6, 1.6), rng.uniform(-1.0, 1.0), rng.uniform(0.2, 1.2)
+        # Each close-up gets its own camera move, so the shots between words never settle into one pattern.
+        move = rng.choice(("orbit", "push", "crane", "pull"))
         try:
             for frame in range(int(duration * fps)):
                 t = frame / fps
-                angle = start_angle + sweep * t / duration
-                dist = 3.4 - 0.7 * t / duration
-                eye = (dist * np.sin(angle), 0.8 + lift * 0.5, dist * np.cos(angle))
+                k = t / duration
+                angle = start_angle + sweep * k * (0.35 if move in ("push", "pull") else 1.0)
+                dist = {"orbit": 3.4 - 0.7 * k, "push": 3.9 - 1.3 * k, "crane": 3.3, "pull": 2.7 + 1.0 * k}[move]
+                height = 0.8 + lift * 0.5 + (1.1 * (1 - k) - 0.3 if move == "crane" else 0.0)
+                eye = (dist * np.sin(angle), height, dist * np.cos(angle))
                 from .g3d.gl import look_at, perspective
                 toy.set_camera(look_at(eye, (0.0, 0.1, 0.0)), perspective(34, self.width / self.height, 0.1, 100.0), eye)
                 gl.begin((*stage.mid, 1.0))

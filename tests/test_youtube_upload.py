@@ -30,7 +30,9 @@ def test_upload_metadata_comes_from_the_title_and_description_files() -> None:
 
     assert len(title) <= 100
     assert title in (root / "titles.txt").read_text(encoding="utf-8").splitlines()
-    assert description == (root / "description.txt").read_text(encoding="utf-8").strip()
+    assert description.startswith((root / "description.txt").read_text(encoding="utf-8").strip())
+    assert "In this video: A for Apple \u00b7 B for Butterfly" in description
+    assert description.endswith("parents, please watch along.")
     assert "phonics song" in tags
     assert YOUTUBE_UPLOAD_SCOPE == "https://www.googleapis.com/auth/youtube.upload"
     assert YOUTUBE_MANAGE_SCOPE == "https://www.googleapis.com/auth/youtube.force-ssl"
