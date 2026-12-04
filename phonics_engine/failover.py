@@ -45,6 +45,11 @@ STANDBY_DELAY_HOURS = (0, 2, 3)  # rank 0 = owner, 1 = first standby, 2 = second
 LATE_GRACE_HOURS = 3  # a slot can still be recovered (published at once) up to this long after its release time
 CLAIM_TTL = timedelta(hours=2)  # longer than the job timeout (115 min): an older claim belongs to a dead run
 CLAIMS_FILE = ".phonics_work/slot_claims.json"
+# The work is divided: no repository publishes more than this many videos in any 24 hours, its own slots and rescues
+# together. Five slots over three repositories means 2 + 2 + 1, so a healthy repository can never end up rendering and
+# uploading everything on its own.
+MAX_PER_REPO_PER_DAY = 2
+LOAD_WINDOW = timedelta(hours=24)
 # One steady trigger for every repository. Slot choice no longer depends on the cron line, so a late or dropped event
 # only delays work by one interval instead of losing a video.
 WORKFLOW_CRON = "7,37 * * * *"
@@ -289,6 +294,10 @@ def decide(root: Path, repository: str, cron: str | None = None, *, now: datetim
         if _slot_filled(own, publish_at):
             reasons.append(f"{name}: already uploaded here")
             continue
+        load = recent_load(root, repository, publish_at)
+        if load >= MAX_PER_REPO_PER_DAY:
+            reasons.append(f"{name}: this repository already has {load} videos within 24 h (limit {MAX_PER_REPO_PER_DAY}); work stays divided")
+            continue
         others = [repo for repo in fleet if repo != repository]
         earlier = [fleet[(slot_index(name) % len(fleet) + k) % len(fleet)] for k in range(rank)]
         blocked = None
@@ -306,6 +315,37 @@ def decide(root: Path, repository: str, cron: str | None = None, *, now: datetim
         why = "owner of the slot" if rank == 0 else "owner(s) verified missing; taking over the slot"
         return Decision(True, name, rank, publish_at, why)
     return Decision(False, "", -1, "", "; ".join(reasons) or "no slot of this repository is due now")
+
+
+def _own_claims(root: Path) -> dict:
+    path = Path(root) / CLAIMS_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _parse(stamp: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def recent_load(root: Path, repository: str, publish_at: str) -> int:
+    """How many other slots this repository has published (or claimed) within 24 hours of ``publish_at``."""
+    target = _parse(publish_at)
+    if target is None:
+        return 0
+    slots = {e.get("scheduled_publish_at") for e in own_entries(root)}
+    slots |= {k for k, v in _own_claims(root).items() if isinstance(v, dict) and v.get("repository", repository) == repository}
+    count = 0
+    for stamp in slots:
+        when = _parse(stamp) if stamp else None
+        if when is not None and stamp != publish_at and abs(when - target) < LOAD_WINDOW:
+            count += 1
+    return count
 
 
 def write_claim(root: Path, repository: str, publish_at: str, *, now: datetime | None = None) -> None:

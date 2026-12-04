@@ -79,8 +79,10 @@ class FakeResponse:
 class FakePeers:
     """Pretends to be the GitHub contents API for the peers' receipt, claim and fleet files."""
 
-    def __init__(self, uploaded=None, fail=False, claims=None, private=()):
+    def __init__(self, uploaded=None, fail=False, claims=None, private=(), busy=None):
         self.uploaded, self.fail, self.claims, self.private = uploaded or {}, fail, claims or {}, set(private)
+        # every other slot around the test day is already done somewhere in the fleet, so only the slot under test is open
+        self.busy = busy_elsewhere() if busy is None else busy
         self.headers = []
 
     def get(self, url, headers=None, timeout=None):
@@ -91,8 +93,9 @@ class FakePeers:
         repo = "/".join(url.split("/repos/")[1].split("/")[:2])
         if repo in self.private:
             return FakeResponse(404)
-        if repo in self.uploaded and url.endswith("youtube_upload_history.json"):
-            return FakeResponse(200, json.dumps({"entries": [{"scheduled_publish_at": self.uploaded[repo]}]}))
+        if url.endswith("youtube_upload_history.json"):
+            done = self.busy + ([self.uploaded[repo]] if repo in self.uploaded else [])
+            return FakeResponse(200, json.dumps({"entries": [{"scheduled_publish_at": p} for p in done]}))
         if repo in self.claims and url.endswith("slot_claims.json"):
             return FakeResponse(200, json.dumps(self.claims[repo]))
         if url.endswith("fleet.json"):
@@ -106,8 +109,7 @@ def busy_elsewhere(keep="s1", keep_day=date(2026, 12, 5)):
     return [slot_publish(n, d) for d in days for n, _ in failover.SLOT_TIMES if not (n == keep and d == keep_day)]
 
 
-def make_root(tmp_path, receipts=None):
-    receipts = busy_elsewhere() if receipts is None else receipts
+def make_root(tmp_path, receipts=()):
     (tmp_path / "fleet.json").write_text(json.dumps({"repos": FLEET}), encoding="utf-8")
     (tmp_path / ".phonics_work").mkdir()
     (tmp_path / ".phonics_work" / "youtube_upload_history.json").write_text(json.dumps({"entries": [{"scheduled_publish_at": r} for r in receipts]}), encoding="utf-8")
@@ -139,7 +141,7 @@ def test_standby_waits_for_its_window(tmp_path):
 
 
 def test_owner_skips_when_its_own_receipt_exists(tmp_path):
-    root = make_root(tmp_path, busy_elsewhere() + [slot_publish("s1")])
+    root = make_root(tmp_path, [slot_publish("s1")])
     result = failover.decide(root, FLEET[0], now=NOW, session=FakePeers())
     assert not result.run and "already uploaded" in result.reason
 
@@ -177,7 +179,7 @@ def test_late_owner_stands_down_when_a_standby_already_claimed(tmp_path):
 
 
 def test_standby_stands_down_when_it_cannot_verify(tmp_path):
-    root = make_root(tmp_path)
+    root = make_root(tmp_path, [slot_publish("s5", date(2026, 12, 4))])   # its own open slot is already done
     for session in (FakePeers(fail=True), FakePeers(private={FLEET[0]})):
         result = failover.decide(root, FLEET[1], now=NOW, session=session)
         assert not result.run and "cannot verify" in result.reason
@@ -202,18 +204,18 @@ def test_missed_slot_is_recovered_late_then_given_up(tmp_path):
 
 
 def test_us_evening_slot_is_recovered_on_the_next_utc_day(tmp_path):
-    root = make_root(tmp_path, busy_elsewhere("s5", date(2026, 12, 4)))
+    root = make_root(tmp_path)
     owner = failover.owner_of("s5", FLEET)
-    result = failover.decide(root, owner, now=at(1, 10), session=FakePeers())  # 20:10 New York on the 4th (already the 5th in UTC and India), 1 h 40 past release
+    result = failover.decide(root, owner, now=at(1, 10), session=FakePeers(busy=busy_elsewhere("s5", date(2026, 12, 4))))  # 20:10 New York on the 4th (already the 5th in UTC and India), 1 h 40 past release
     assert result.run and result.slot == "s5" and result.publish_at == slot_publish("s5", date(2026, 12, 4))
 
 
-def test_every_slot_is_filled_exactly_once_even_when_the_owner_never_runs():
-    """Simulate a day: the owner of a slot is dead, triggers arrive every 30 minutes with random lateness."""
-    rng = random.Random(7)
+def simulate_day(dead, days=1, seed=7):
+    """Triggers every 30 minutes with random lateness and 20 % dropped; ``dead`` repositories never run.
+    Returns {repository: [publish_at, ...]} of the uploads."""
+    rng = random.Random(seed)
     receipts = {repo: [] for repo in FLEET}
     claims = {repo: {} for repo in FLEET}
-    dead = FLEET[1]
 
     class Live(FakePeers):
         def get(self, url, headers=None, timeout=None):
@@ -233,9 +235,9 @@ def test_every_slot_is_filled_exactly_once_even_when_the_owner_never_runs():
         (roots[repo] / "fleet.json").write_text(json.dumps({"repos": FLEET}), encoding="utf-8")
     start = datetime(2026, 12, 4, 18, 30, tzinfo=timezone.utc)  # 00:00 India on the 5th; covers the 5th's US slots too
     from datetime import timedelta
-    for step in range(72):
+    for step in range(48 * days + 24):
         for repo in FLEET:
-            if repo == dead or rng.random() < 0.2:  # 20 % of events dropped
+            if repo in dead or rng.random() < 0.2:  # 20 % of events dropped
                 continue
             now = start + timedelta(minutes=30 * step + rng.randint(0, 50))
             (roots[repo] / ".phonics_work").mkdir(exist_ok=True)
@@ -243,11 +245,45 @@ def test_every_slot_is_filled_exactly_once_even_when_the_owner_never_runs():
                 json.dumps({"entries": [{"scheduled_publish_at": p} for p in receipts[repo]]}), encoding="utf-8")
             decision = failover.decide(roots[repo], repo, now=now, session=Live())
             if decision.run:
-                claims[repo][decision.publish_at] = {"claimed_at": now.isoformat()}
+                claims[repo][decision.publish_at] = {"repository": repo, "claimed_at": now.isoformat()}
                 receipts[repo].append(decision.publish_at)
-    expected = {slot_publish(name) for name, _ in failover.SLOT_TIMES}
-    uploaded = [p for repo in FLEET for p in receipts[repo] if p in expected]
-    assert sorted(uploaded) == sorted(expected)
+    return receipts
+
+
+DAY = {slot_publish(name) for name, _ in failover.SLOT_TIMES}
+
+
+def most_in_any_24_hours(stamps):
+    times = sorted(datetime.fromisoformat(p.replace("Z", "+00:00")) for p in stamps)
+    return max((sum(1 for u in times if 0 <= (u - t).total_seconds() < 86400) for t in times), default=0)
+
+
+def test_healthy_fleet_divides_the_five_videos_two_two_one():
+    receipts = simulate_day(dead=())
+    done = {repo: [p for p in receipts[repo] if p in DAY] for repo in FLEET}
+    assert sorted(p for ps in done.values() for p in ps) == sorted(DAY)   # every slot exactly once
+    assert {repo: len(ps) for repo, ps in done.items()} == {repo: [failover.owner_of(n, FLEET) for n, _ in failover.SLOT_TIMES].count(repo) for repo in FLEET}
+
+
+def test_a_dead_repository_is_covered_without_one_repository_doing_everything():
+    receipts = simulate_day(dead=(FLEET[1],))
+    uploaded = [p for repo in FLEET for p in receipts[repo] if p in DAY]
+    assert len(uploaded) == len(set(uploaded)) == 4        # the one-slot repository rescues one; nobody exceeds the limit
+    assert all(most_in_any_24_hours(receipts[repo]) <= failover.MAX_PER_REPO_PER_DAY for repo in FLEET)
+
+
+def test_two_dead_repositories_leave_the_survivor_at_its_limit():
+    receipts = simulate_day(dead=(FLEET[0], FLEET[1]), days=2)
+    survivor = receipts[FLEET[2]]
+    assert survivor and most_in_any_24_hours(survivor) <= failover.MAX_PER_REPO_PER_DAY
+
+
+def test_standby_does_not_rescue_when_it_already_has_two_videos_today(tmp_path):
+    root = make_root(tmp_path)
+    mine = [slot_publish("s2", date(2026, 12, 4)), slot_publish("s5", date(2026, 12, 4))]
+    (root / ".phonics_work" / "youtube_upload_history.json").write_text(json.dumps({"entries": [{"scheduled_publish_at": p} for p in mine]}), encoding="utf-8")
+    result = failover.decide(root, FLEET[1], now=NOW, session=FakePeers())
+    assert not result.run and "limit" in result.reason
 
 
 def test_peer_ledgers_are_merged_without_duplicates(tmp_path):
