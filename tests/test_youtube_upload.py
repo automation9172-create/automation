@@ -61,19 +61,21 @@ def test_upload_history_never_silently_resets_when_both_copies_are_bad(tmp_path)
         _read_upload_history(tmp_path)
 
 
-def test_scheduled_slots_are_exact_india_times_in_utc() -> None:
-    now = datetime(2026, 8, 11, 0, 0, tzinfo=timezone.utc)
+def test_scheduled_slots_are_exact_india_and_us_times_in_utc() -> None:
+    now = datetime(2026, 8, 11, 0, 0, tzinfo=timezone.utc)   # 11 Aug in India, still 10 Aug (20:00) in New York
 
-    assert scheduled_slot("s1", now=now) == "2026-08-11T01:47:00Z"
-    assert scheduled_slot("s2", now=now) == "2026-08-11T05:17:00Z"
-    assert scheduled_slot("s6", now=now) == "2026-08-11T16:47:00Z"
+    assert scheduled_slot("s1", now=now) == "2026-08-11T03:00:00Z"   # 08:30 India
+    assert scheduled_slot("s2", now=now) == "2026-08-11T07:30:00Z"   # 13:00 India
+    assert scheduled_slot("s3", now=now) == "2026-08-11T12:30:00Z"   # 18:00 India
+    assert scheduled_slot("s4", now=now) == "2026-08-10T19:30:00Z"   # 15:30 New York (summer time)
+    assert scheduled_slot("s5", now=now) == "2026-08-10T22:30:00Z"   # 18:30 New York (summer time)
     assert _normalise_publish_at("2026-08-11T07:17:00+05:30") == "2026-08-11T01:47:00Z"
 
 
 def test_github_workflow_runs_the_fleet_schedule_and_the_authorization_check() -> None:
     workflow = Path(".github/workflows/generate-and-upload.yml").read_text(encoding="utf-8")
 
-    assert workflow.count('timezone: "Asia/Kolkata"') == 15
+    assert workflow.count("- cron:") == 1 and "failover decide" in workflow
     assert "Verify unattended YouTube authorization before rendering" in workflow
 
 

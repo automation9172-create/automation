@@ -14,6 +14,19 @@ PENDING_REVIEW: dict[str, str] = {
     "volcano": "visual check pending",
     "drum": "identity and visual check pending",
     "zipper": "identity and visual check pending",
+    # Visual review 2026-12-04: these builds do not read as their word to a child, so the real picture is used instead.
+    "lion": "no mane; reads as a dog",
+    "tiger": "reads as a raccoon",
+    "monkey": "reads as a bear",
+    "yak": "reads as a bear",
+    "zebra": "stripes not readable",
+    "horse": "too small and thin to recognise",
+    "iguana": "reads as a spider",
+    "moon": "plain white ball",
+    "jam": "plain jar, no jam",
+    "juice": "empty glass, no juice colour",
+    "quill": "faint, hard to see",
+    "van": "reads as a robot",
 }
 APPROVED_FILE = Path(__file__).with_name("approved_words.txt")
 

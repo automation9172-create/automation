@@ -12,7 +12,7 @@ from phonics_engine.youtube_upload import PUBLISH_SLOTS, _choose_title, _metadat
 ROOT = Path(__file__).resolve().parents[1]
 FLEET = failover.load_fleet(ROOT)
 KNOWN = {"A": {"apple"}, "B": {"ball", "bee"}, "Z": {"zebra"}}
-NOW = datetime(2026, 12, 5, 1, 0, tzinfo=timezone.utc)  # 06:30 India
+NOW = datetime(2026, 12, 5, 1, 0, tzinfo=timezone.utc)  # 06:30 India; s1 releases 08:30 India (03:00 UTC)
 
 
 def test_titles_file_has_the_approved_titles_and_fits_youtube():
@@ -42,10 +42,18 @@ def test_description_comes_from_the_file_exactly():
     assert description.startswith("Welcome to a fun and colorful") and "#AIsForApple" in description and tags
 
 
-def test_six_slots_two_per_repository():
-    assert len(PUBLISH_SLOTS) == 6 == len(failover.SLOT_TIMES)
+def test_five_slots_india_and_us_shared_by_three_repositories():
+    assert len(PUBLISH_SLOTS) == 5 == len(failover.SLOT_TIMES)
     owners = [failover.owner_of(name, FLEET) for name, _ in failover.SLOT_TIMES]
-    assert {r: owners.count(r) for r in FLEET} == {r: 2 for r in FLEET}
+    assert sorted(owners.count(r) for r in FLEET) == [1, 2, 2]
+    zones = [str(failover.SLOT_ZONES[name]) for name, _ in failover.SLOT_TIMES]
+    assert zones.count("Asia/Kolkata") == 3 and zones.count("America/New_York") == 2
+
+
+def test_us_slots_follow_us_daylight_saving():
+    winter = failover.publish_time("s5", date(2026, 12, 5)).astimezone(timezone.utc)
+    summer = failover.publish_time("s5", date(2026, 7, 5)).astimezone(timezone.utc)
+    assert (winter.hour, summer.hour) == (23, 22)   # 18:30 in New York both times
     assert all(PUBLISH_SLOTS[name] == when for name, when in failover.SLOT_TIMES)
 
 
@@ -57,10 +65,10 @@ def test_every_slot_has_exactly_one_owner_and_two_ordered_standbys():
         assert times == sorted(times)
 
 
-def test_workflow_schedule_matches_the_slot_table():
+def test_workflow_schedule_is_one_steady_trigger():
     text = (ROOT / ".github" / "workflows" / "generate-and-upload.yml").read_text(encoding="utf-8")
-    assert re.findall(r'cron: "([^"]+)"', text) == failover.all_crons()
-    assert "generate-shorts" not in text and "failover decide" in text
+    assert re.findall(r'cron: "([^"]+)"', text) == failover.all_crons() == [failover.WORKFLOW_CRON]
+    assert "generate-shorts" not in text and "failover decide" in text and "failover claim" in text
 
 
 class FakeResponse:
@@ -69,22 +77,37 @@ class FakeResponse:
 
 
 class FakePeers:
-    """Pretends to be the GitHub contents API for the peers' receipt files."""
+    """Pretends to be the GitHub contents API for the peers' receipt, claim and fleet files."""
 
-    def __init__(self, uploaded=None, fail=False):
-        self.uploaded, self.fail = uploaded or {}, fail
+    def __init__(self, uploaded=None, fail=False, claims=None, private=()):
+        self.uploaded, self.fail, self.claims, self.private = uploaded or {}, fail, claims or {}, set(private)
+        self.headers = []
 
     def get(self, url, headers=None, timeout=None):
+        self.headers.append(headers or {})
         if self.fail:
             import requests
             raise requests.ConnectionError("down")
         repo = "/".join(url.split("/repos/")[1].split("/")[:2])
+        if repo in self.private:
+            return FakeResponse(404)
         if repo in self.uploaded and url.endswith("youtube_upload_history.json"):
             return FakeResponse(200, json.dumps({"entries": [{"scheduled_publish_at": self.uploaded[repo]}]}))
+        if repo in self.claims and url.endswith("slot_claims.json"):
+            return FakeResponse(200, json.dumps(self.claims[repo]))
+        if url.endswith("fleet.json"):
+            return FakeResponse(200, json.dumps({"repos": FLEET}))
         return FakeResponse(404)
 
 
-def make_root(tmp_path, receipts=()):
+def busy_elsewhere(keep="s1", keep_day=date(2026, 12, 5)):
+    """Receipts for every slot around the test day except the one under test, so overlapping windows do not interfere."""
+    days = [date(2026, 12, d) for d in range(3, 8)]
+    return [slot_publish(n, d) for d in days for n, _ in failover.SLOT_TIMES if not (n == keep and d == keep_day)]
+
+
+def make_root(tmp_path, receipts=None):
+    receipts = busy_elsewhere() if receipts is None else receipts
     (tmp_path / "fleet.json").write_text(json.dumps({"repos": FLEET}), encoding="utf-8")
     (tmp_path / ".phonics_work").mkdir()
     (tmp_path / ".phonics_work" / "youtube_upload_history.json").write_text(json.dumps({"entries": [{"scheduled_publish_at": r} for r in receipts]}), encoding="utf-8")
@@ -95,51 +118,136 @@ def slot_publish(name, day=date(2026, 12, 5)):
     return failover.publish_time(name, day).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def test_owner_runs_on_its_own_trigger_and_others_do_not(tmp_path):
+def at(hour, minute=0, day=5):
+    return datetime(2026, 12, day, hour, minute, tzinfo=timezone.utc)
+
+
+def test_owner_runs_whatever_cron_line_fired(tmp_path):
     root = make_root(tmp_path)
-    cron = failover.cron_for("s1", 0)
-    assert failover.decide(root, FLEET[0], cron, now=NOW).run
-    assert not failover.decide(root, FLEET[1], cron, now=NOW).run
-    assert not failover.decide(root, FLEET[2], cron, now=NOW).run
+    # 06:30 India: the owner (rank 0) of s1 runs whichever cron line fired
+    for cron in ("7,37 * * * *", "17 3 * * *", "0 0 1 1 *", None):
+        result = failover.decide(root, FLEET[0], cron, now=NOW, session=FakePeers())
+        assert result.run and result.slot == "s1" and result.publish_at == slot_publish("s1")
+
+
+def test_standby_waits_for_its_window(tmp_path):
+    root = make_root(tmp_path)
+    early = at(23, 30, day=4)  # 05:00 India: s1 owner window open (from 04:30), standby windows not yet (06:30 / 07:30)
+    assert failover.decide(root, FLEET[0], now=early, session=FakePeers()).run
+    assert not failover.decide(root, FLEET[1], now=early, session=FakePeers()).run
+    assert not failover.decide(root, FLEET[2], now=early, session=FakePeers()).run
 
 
 def test_owner_skips_when_its_own_receipt_exists(tmp_path):
-    root = make_root(tmp_path, [slot_publish("s1")])
-    result = failover.decide(root, FLEET[0], failover.cron_for("s1", 0), now=NOW)
+    root = make_root(tmp_path, busy_elsewhere() + [slot_publish("s1")])
+    result = failover.decide(root, FLEET[0], now=NOW, session=FakePeers())
     assert not result.run and "already uploaded" in result.reason
 
 
 def test_standby_takes_over_only_when_the_owner_is_verified_missing(tmp_path):
     root = make_root(tmp_path)
-    cron = failover.cron_for("s1", 1)
-    tokens = {FLEET[0]: "t"}
-    assert failover.decide(root, FLEET[1], cron, now=NOW, tokens=tokens, session=FakePeers()).run
-    done = FakePeers({FLEET[0]: slot_publish("s1")})
-    skipped = failover.decide(root, FLEET[1], cron, now=NOW, tokens=tokens, session=done)
+    result = failover.decide(root, FLEET[1], now=NOW, session=FakePeers())
+    assert result.run and result.slot == "s1" and result.rank == 1
+    skipped = failover.decide(root, FLEET[1], now=NOW, session=FakePeers({FLEET[0]: slot_publish("s1")}))
     assert not skipped.run and FLEET[0] in skipped.reason
+
+
+def test_peers_are_read_without_tokens_and_with_them_when_given(tmp_path):
+    root = make_root(tmp_path)
+    anonymous = FakePeers()
+    failover.decide(root, FLEET[1], now=NOW, session=anonymous)
+    assert anonymous.headers and all("Authorization" not in h for h in anonymous.headers)
+    authed = FakePeers()
+    failover.decide(root, FLEET[1], now=NOW, tokens={FLEET[0]: "t"}, session=authed)
+    assert any(h.get("Authorization") == "Bearer t" for h in authed.headers)
+
+
+def test_a_fresh_claim_blocks_takeover_and_a_stale_one_does_not(tmp_path):
+    root = make_root(tmp_path)
+    fresh = {slot_publish("s1"): {"repository": FLEET[0], "claimed_at": "2026-12-05T00:30:00Z"}}
+    stale = {slot_publish("s1"): {"repository": FLEET[0], "claimed_at": "2026-12-04T21:00:00Z"}}
+    assert not failover.decide(root, FLEET[1], now=NOW, session=FakePeers(claims={FLEET[0]: fresh})).run
+    assert failover.decide(root, FLEET[1], now=NOW, session=FakePeers(claims={FLEET[0]: stale})).run
+
+
+def test_late_owner_stands_down_when_a_standby_already_claimed(tmp_path):
+    root = make_root(tmp_path)
+    claim = {slot_publish("s1"): {"repository": FLEET[1], "claimed_at": "2026-12-05T00:50:00Z"}}
+    assert not failover.decide(root, FLEET[0], now=NOW, session=FakePeers(claims={FLEET[1]: claim})).run
 
 
 def test_standby_stands_down_when_it_cannot_verify(tmp_path):
     root = make_root(tmp_path)
-    cron = failover.cron_for("s1", 1)
-    for tokens, session in (({}, FakePeers()), ({FLEET[0]: "t"}, FakePeers(fail=True))):
-        result = failover.decide(root, FLEET[1], cron, now=NOW, tokens=tokens, session=session)
+    for session in (FakePeers(fail=True), FakePeers(private={FLEET[0]})):
+        result = failover.decide(root, FLEET[1], now=NOW, session=session)
         assert not result.run and "cannot verify" in result.reason
+    # the owner never waits for peers it cannot read
+    assert failover.decide(root, FLEET[0], now=NOW, session=FakePeers(fail=True)).run
 
 
 def test_second_standby_checks_both_earlier_repositories(tmp_path):
     root = make_root(tmp_path)
-    cron = failover.cron_for("s1", 2)
-    tokens = {FLEET[0]: "a", FLEET[1]: "b"}
-    assert failover.decide(root, FLEET[2], cron, now=NOW, tokens=tokens, session=FakePeers()).run
-    assert not failover.decide(root, FLEET[2], cron, now=NOW, tokens=tokens, session=FakePeers({FLEET[1]: slot_publish("s1")})).run
-    assert not failover.decide(root, FLEET[2], cron, now=NOW, tokens={FLEET[0]: "a"}, session=FakePeers()).run
+    late = at(2, 10)  # 07:40 India: second standby window for s1 is open (from 07:30)
+    assert failover.decide(root, FLEET[2], now=late, session=FakePeers()).slot == "s1"
+    blocked = failover.decide(root, FLEET[2], now=late, session=FakePeers({FLEET[1]: slot_publish("s1")}))
+    assert blocked.slot != "s1"
 
 
-def test_unknown_repository_and_foreign_trigger_never_run(tmp_path):
+def test_missed_slot_is_recovered_late_then_given_up(tmp_path):
     root = make_root(tmp_path)
-    assert not failover.decide(root, "someone/else", failover.cron_for("s1", 0), now=NOW).run
-    assert not failover.decide(root, FLEET[0], "0 0 1 1 *", now=NOW).run
+    recovered = failover.decide(root, FLEET[0], now=at(4, 0), session=FakePeers())  # 09:30 India, s1 released 08:30
+    assert recovered.run and recovered.slot == "s1"
+    gone = failover.decide(root, FLEET[0], now=at(6, 10), session=FakePeers())  # 11:40 India, past the 3 h grace
+    assert not (gone.run and gone.slot == "s1")
+
+
+def test_us_evening_slot_is_recovered_on_the_next_utc_day(tmp_path):
+    root = make_root(tmp_path, busy_elsewhere("s5", date(2026, 12, 4)))
+    owner = failover.owner_of("s5", FLEET)
+    result = failover.decide(root, owner, now=at(1, 10), session=FakePeers())  # 20:10 New York on the 4th (already the 5th in UTC and India), 1 h 40 past release
+    assert result.run and result.slot == "s5" and result.publish_at == slot_publish("s5", date(2026, 12, 4))
+
+
+def test_every_slot_is_filled_exactly_once_even_when_the_owner_never_runs():
+    """Simulate a day: the owner of a slot is dead, triggers arrive every 30 minutes with random lateness."""
+    rng = random.Random(7)
+    receipts = {repo: [] for repo in FLEET}
+    claims = {repo: {} for repo in FLEET}
+    dead = FLEET[1]
+
+    class Live(FakePeers):
+        def get(self, url, headers=None, timeout=None):
+            repo = "/".join(url.split("/repos/")[1].split("/")[:2])
+            if url.endswith("youtube_upload_history.json"):
+                return FakeResponse(200, json.dumps({"entries": [{"scheduled_publish_at": p} for p in receipts[repo]]}))
+            if url.endswith("slot_claims.json"):
+                return FakeResponse(200, json.dumps(claims[repo]))
+            if url.endswith("fleet.json"):
+                return FakeResponse(200, "{}")
+            return FakeResponse(404)
+
+    import tempfile
+    roots = {}
+    for repo in FLEET:
+        roots[repo] = Path(tempfile.mkdtemp())
+        (roots[repo] / "fleet.json").write_text(json.dumps({"repos": FLEET}), encoding="utf-8")
+    start = datetime(2026, 12, 4, 18, 30, tzinfo=timezone.utc)  # 00:00 India on the 5th; covers the 5th's US slots too
+    from datetime import timedelta
+    for step in range(72):
+        for repo in FLEET:
+            if repo == dead or rng.random() < 0.2:  # 20 % of events dropped
+                continue
+            now = start + timedelta(minutes=30 * step + rng.randint(0, 50))
+            (roots[repo] / ".phonics_work").mkdir(exist_ok=True)
+            (roots[repo] / ".phonics_work" / "youtube_upload_history.json").write_text(
+                json.dumps({"entries": [{"scheduled_publish_at": p} for p in receipts[repo]]}), encoding="utf-8")
+            decision = failover.decide(roots[repo], repo, now=now, session=Live())
+            if decision.run:
+                claims[repo][decision.publish_at] = {"claimed_at": now.isoformat()}
+                receipts[repo].append(decision.publish_at)
+    expected = {slot_publish(name) for name, _ in failover.SLOT_TIMES}
+    uploaded = [p for repo in FLEET for p in receipts[repo] if p in expected]
+    assert sorted(uploaded) == sorted(expected)
 
 
 def test_peer_ledgers_are_merged_without_duplicates(tmp_path):
@@ -153,16 +261,10 @@ def test_peer_ledgers_are_merged_without_duplicates(tmp_path):
                 return FakeResponse(200, json.dumps({"entries": [{"signature": "x"}, {"signature": "y"}], "usage_counts": {"music": {"a": 3, "b": 2}}}))
             return FakeResponse(404)
 
-    added = failover.merge_histories(root, {FLEET[1]: "t"}, FLEET[0], session=Ledger())
+    added = failover.merge_histories(root, {}, FLEET[0], session=Ledger())  # public peers need no token
     merged = json.loads(local.read_text(encoding="utf-8"))
     assert added == 1 and [e["signature"] for e in merged["entries"]] == ["x", "y"]
     assert merged["usage_counts"]["music"] == {"a": 3, "b": 2}
-
-
-def test_late_trigger_still_resolves_todays_slot(tmp_path):
-    root = make_root(tmp_path)
-    result = failover.decide(root, FLEET[0], failover.cron_for("s4", 0), now=datetime(2026, 12, 5, 7, 30, tzinfo=timezone.utc))
-    assert result.run and result.slot == "s4" and result.publish_at.startswith("2026-12-05")
 
 
 def test_main_renderer_falls_back_to_flat_when_3d_is_missing(monkeypatch):

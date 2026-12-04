@@ -8,7 +8,7 @@ from long3d.strict import identity
 from long3d.strict.animals import ANIMALS, SPECIES
 from long3d.strict.look import available_fonts, draw_letter, draw_stage, letter_rgba, stage_vector
 from long3d.strict.objects import GENERATORS, build_checked, draw_object
-from long3d.strict.registry import ROLLING_WINDOW, VisualRegistry
+from long3d.strict.registry import ROLLING_WINDOWS, ROLLING_WINDOW, VisualRegistry
 from long3d.strict.shapes import FAMILIES, PATTERNS, SYMBOLS, draw_shape, sample_genome
 
 FONTS = available_fonts()
@@ -22,7 +22,7 @@ def test_icons_are_built_from_layers():
     assert len({g.pattern for g in genomes}) == len(PATTERNS) and len({g.symbol for g in genomes}) == len(SYMBOLS)
 
 
-def test_icons_use_a_rolling_window_but_objects_do_not():
+def test_icons_and_objects_use_rolling_windows():
     reg = VisualRegistry()
     rng = random.Random(2)
     reg.begin_video()
@@ -31,11 +31,12 @@ def test_icons_use_a_rolling_window_but_objects_do_not():
     assert len(store) == 1
     for _ in range(ROLLING_WINDOW + 1):
         reg.begin_video()
-    assert len(store) == 0, "icons older than 300 videos must stop counting"
+    assert len(store) == 0, "icons older than the window must stop counting"
     obj = draw_object(reg, rng, "pumpkin")
-    for _ in range(ROLLING_WINDOW + 1):
+    assert reg.count("object:pumpkin") == 1
+    for _ in range(ROLLING_WINDOWS["object:"] + 1):
         reg.begin_video()
-    assert reg.count("object:pumpkin") == 1, "objects stay registered forever"
+    assert reg.count("object:pumpkin") == 0, "only recent objects count, so the typical look is never used up"
     assert first.dhash != 0 and obj is not None
 
 

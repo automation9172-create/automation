@@ -2,38 +2,10 @@ name: Generate and upload A-Z phonics
 
 on:
   # Six daily slots shared by three identical repositories (see phonics_engine/failover.py).
-  # Every repository receives every trigger; failover.py decides in seconds whether this one has a role.
+  # GitHub delivers scheduled events late and sometimes drops them, so the slot is chosen by the clock, not by the
+  # cron line: every trigger asks failover.py which slot is due for this repository and still empty.
   schedule:
-    - cron: "17 3 * * *"
-      timezone: "Asia/Kolkata"
-    - cron: "17 5 * * *"
-      timezone: "Asia/Kolkata"
-    - cron: "17 6 * * *"
-      timezone: "Asia/Kolkata"
-    - cron: "47 6 * * *"
-      timezone: "Asia/Kolkata"
-    - cron: "47 8 * * *"
-      timezone: "Asia/Kolkata"
-    - cron: "47 9 * * *"
-      timezone: "Asia/Kolkata"
-    - cron: "47 11 * * *"
-      timezone: "Asia/Kolkata"
-    - cron: "47 12 * * *"
-      timezone: "Asia/Kolkata"
-    - cron: "47 14 * * *"
-      timezone: "Asia/Kolkata"
-    - cron: "47 15 * * *"
-      timezone: "Asia/Kolkata"
-    - cron: "47 17 * * *"
-      timezone: "Asia/Kolkata"
-    - cron: "47 18 * * *"
-      timezone: "Asia/Kolkata"
-    - cron: "17 18 * * *"
-      timezone: "Asia/Kolkata"
-    - cron: "17 20 * * *"
-      timezone: "Asia/Kolkata"
-    - cron: "17 21 * * *"
-      timezone: "Asia/Kolkata"
+    - cron: "7,37 * * * *"
   workflow_dispatch:
     inputs:
       privacy_status:
@@ -99,6 +71,7 @@ jobs:
             fi
             python -m phonics_engine.failover decide --project-root . --repository "$GITHUB_REPOSITORY" --schedule "${{ github.event.schedule }}" >> "$GITHUB_OUTPUT"
             echo "privacy_status=public" >> "$GITHUB_OUTPUT"
+            cat "$GITHUB_OUTPUT"
           else
             echo "publish_at=" >> "$GITHUB_OUTPUT"
             echo "needed=true" >> "$GITHUB_OUTPUT"
@@ -109,6 +82,23 @@ jobs:
       - name: Report skipped recovery run
         if: steps.slot.outputs.needed != 'true'
         run: 'echo "Nothing to do for slot ${{ steps.slot.outputs.slot_name }}: ${{ steps.slot.outputs.reason }}"'
+
+      - name: Claim the slot so the standby repositories do not start the same video
+        if: steps.slot.outputs.needed == 'true' && steps.slot.outputs.publish_at != ''
+        shell: bash
+        run: |
+          git config user.name "phonics-history-bot"
+          git config user.email "phonics-history-bot@users.noreply.github.com"
+          python -m phonics_engine.failover claim --project-root . --repository "$GITHUB_REPOSITORY" --publish-at "${{ steps.slot.outputs.publish_at }}"
+          git add -f .phonics_work/slot_claims.json
+          git commit -m "chore: claim slot ${{ steps.slot.outputs.slot_name }} [skip ci]" || exit 0
+          for ATTEMPT in 1 2 3; do
+            git push origin "HEAD:${{ github.event.repository.default_branch }}" && exit 0
+            git fetch origin "${{ github.event.repository.default_branch }}"
+            git rebase "origin/${{ github.event.repository.default_branch }}" || { git rebase --abort; exit 0; }
+            sleep $((ATTEMPT * 5))
+          done
+          echo "Claim could not be pushed; continuing (receipts still prevent duplicates)."
 
       - name: Restore Git LFS object cache
         if: steps.slot.outputs.needed == 'true'

@@ -23,6 +23,7 @@ from .g3d.camera import camera_at, sample_camera
 from .g3d.gl import GL
 from .g3d.inflate import add_googly_eyes, inflate_image, letter_picture, sample_inflate
 from .g3d.material import Material
+from .g3d.micro import camera_nudge, exit_scale, sample_scene_motion, speech_boing
 from .g3d.mesh import Mesh
 from .g3d.motion import STYLES, DanceGenome, pose_at, sample_dance, spring_pop
 from .g3d.overlay import TextBank, readable_colours
@@ -164,6 +165,8 @@ class Gl3DAssembler(SimpleVideoAssembler):
         dance = sample_dance(seed)
         dance = DanceGenome(STYLES[scene.motion_variant % len(STYLES)], dance.amp, dance.squash, dance.stretch, dance.roll, dance.turn, dance.beats_per_move)
         spb = 0.52 + 0.04 * (scene.motion_variant % 4)
+        micro = sample_scene_motion(seed)
+        base_distance = camera.distance
         toy.set_lights(stage.lights)
         ambient = Ambient(stage, seed, spread=1.7)
         meshes: list = []
@@ -223,7 +226,9 @@ class Gl3DAssembler(SimpleVideoAssembler):
         try:
             for frame in range(int(duration * fps)):
                 t = frame / fps
+                camera.distance = base_distance + camera_nudge(t, scene.teacher_start, micro.camera_push)
                 view, proj, eye = camera_at(camera, t, spb, self.width / self.height, (0.0, 0.0))
+                leave = exit_scale(t, duration)
                 toy.set_camera(view, proj, eye)
                 gl.begin((*stage.mid, 1.0))
                 toy.draw_sky(stage.top, stage.mid, stage.bot, stage.horizon, stage.glow, stage.glow_col, stage.layers, t)
@@ -233,7 +238,12 @@ class Gl3DAssembler(SimpleVideoAssembler):
                     toy.draw(gpu_a, compose(translate(x, y, z), rot("y", spin), scale(item.size)), mat_a)
                 badge_scale = spring_pop(t - reveal["O"] - 0.2) * 0.7
                 if badge_scale > 0.01:
-                    toy.draw(gpu_badge, compose(translate(3.1, 3.2 + 0.08 * np.sin(t * 4), 0.4), rot("z", 8 * np.sin(t * 2)), scale(badge_scale)), badge_material)
+                    toy.draw(gpu_badge, compose(translate(3.1, 3.2 + 0.08 * np.sin(t * 4), 0.4), rot("z", 8 * np.sin(t * 2)), scale(badge_scale * leave)), badge_material)
+                ox, oy = place["O"]
+                if gpu_amb_list:
+                    gpu_s, mat_s = gpu_amb_list[scene.index % len(gpu_amb_list)]
+                    for dx, dy, dz, size_s, spin_s in micro.burst.particles(t, scene.teacher_start):
+                        toy.draw(gpu_s, compose(translate(ox + dx, oy + dy, dz), rot("z", spin_s), scale(size_s)), mat_s)
                 shadows = []
                 for role in ("U", "O", "L"):
                     u = t - reveal[role]
@@ -244,19 +254,24 @@ class Gl3DAssembler(SimpleVideoAssembler):
                         k = min(1.0, u / 0.6)
                         drop = 3.5 * (1 - k) ** 2 + (0.18 * abs(np.sin(u * 9.0)) * np.exp(-u * 3.0) if u > 0.6 else 0.0)
                         pose = pose_at(dance, u, spb)
-                        size = fits["O"] * min(1.0, u * 4.0)
-                        model = compose(translate(x, y + drop + pose.dy, 0), rot("y", pose.turn), rot("z", pose.roll), scale(size * pose.sx, size * pose.sy, size * pose.sx))
+                        size = fits["O"] * min(1.0, u * 4.0) * leave
+                        bx, by = speech_boing(t, scene.teacher_start, scene.teacher_duration)
+                        model = compose(translate(x, y + drop + pose.dy, 0), rot("y", pose.turn), rot("z", pose.roll), scale(size * pose.sx * bx, size * pose.sy * by, size * pose.sx * bx))
                         shadows.append((x, 0.0, 1.3, 0.3))
                     else:
                         bob = 0.05 * np.sin(t * 3.0 + (0 if role == "U" else 1.5)) + (0.06 * abs(np.sin(2 * np.pi * (t - reveal[role]) / (spb * 2))))
-                        model = compose(translate(x, y + bob, 0), rot("y", 10 * np.sin(t * 1.4 + (0 if role == "U" else 2.0))), scale(fits[role] * spring_pop(u)))
+                        grow, rise, spin = (micro.upper if role == "U" else micro.lower).at(u)
+                        bx, by = speech_boing(t, scene.student_start, scene.student_duration)
+                        k = fits[role] * grow * leave
+                        model = compose(translate(x, y + bob + rise, 0), rot("y", 10 * np.sin(t * 1.4 + (0 if role == "U" else 2.0))), rot("z", spin), scale(k * bx, k * by, k))
                     if np.max(np.abs(model[:3, :3])) > 0.01:
                         toy.draw(gpus[role], model, solid)
                 toy.draw_floor(stage.floor, stage.floor2, stage.floor_kind, stage.floor_scale, stage.floor_reflect, shadows=shadows[:8])
                 caption = caption_a if t < scene.student_start else caption_b
                 tex, w_px, h_px = texts.texture(caption, 120, caption_fill, outline)
                 pop = max(0.01, spring_pop(t - (0.2 if t < scene.student_start else scene.student_start), 3.5, 7.0))
-                toy.draw_overlay(tex, 0.0, -0.74, 2.0 * w_px / self.width * pop, 2.0 * h_px / self.height * pop)
+                wave = 0.012 * np.sin(t * 2.6) if micro.caption_wave else 0.0
+                toy.draw_overlay(tex, 0.0, -0.74 + wave, 2.0 * w_px / self.width * pop * leave, 2.0 * h_px / self.height * pop * leave)
                 gl.end()
                 proc.stdin.write(gl.read_rgba().tobytes())
             proc.stdin.close()

@@ -2,9 +2,13 @@
 
 Every repository carries this same code and the same ``fleet.json``. There are six daily publishing slots. Slot ``i``
 belongs to repository ``i % 3``. If its owner has not uploaded that slot, the next repository in the ring takes over two
-hours after the owner's start, and the third one three hours after. A takeover happens only when the owner's upload
-receipt is positively confirmed missing; if a peer cannot be checked the run stands down, so a slot is never filled
-twice. Peers are read through the GitHub contents API, which needs a read-only token per peer (``PEER_TOKENS``).
+hours after the owner's start, and the third one three hours after.
+
+The decision is driven by the clock, not by which cron line fired: GitHub delivers scheduled events late (often 30-120
+minutes) and sometimes drops them, so every trigger simply asks "which slot is due for me right now and still empty?".
+A takeover happens only when the earlier repositories' receipts are positively confirmed missing and none of them holds
+a fresh claim (a run in progress). Peers are read through the GitHub contents API: with a token from ``PEER_TOKENS`` when
+one is configured, otherwise anonymously (all three repositories are public).
 """
 
 from __future__ import annotations
@@ -19,18 +23,31 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 INDIA = ZoneInfo("Asia/Kolkata")
-# Public release times (India). Each repository starts rendering LEAD_HOURS before a slot so the video is uploaded and
-# processed by YouTube before the scheduled release.
-SLOT_TIMES: tuple[tuple[str, datetime_time], ...] = (
-    ("s1", datetime_time(7, 17)),
-    ("s2", datetime_time(10, 47)),
-    ("s3", datetime_time(13, 47)),
-    ("s4", datetime_time(16, 47)),
-    ("s5", datetime_time(19, 47)),
-    ("s6", datetime_time(22, 17)),
+US_EAST = ZoneInfo("America/New_York")
+# Five public release times a day, each in its own audience's clock, so the US slots follow US daylight saving by themselves.
+# India first (the channel's main audience), then the US. Slot i belongs to repository i % 3.
+#   s1 08:30 India  - before school / breakfast viewing
+#   s2 13:00 India  - after school for small children
+#   s3 18:00 India  - India's evening peak; also 07:30-08:30 in the US morning
+#   s4 15:30 US-ET  - US after-school
+#   s5 18:30 US-ET  - US evening, before bedtime
+SLOTS: tuple[tuple[str, datetime_time, ZoneInfo], ...] = (
+    ("s1", datetime_time(8, 30), INDIA),
+    ("s2", datetime_time(13, 0), INDIA),
+    ("s3", datetime_time(18, 0), INDIA),
+    ("s4", datetime_time(15, 30), US_EAST),
+    ("s5", datetime_time(18, 30), US_EAST),
 )
+SLOT_TIMES: tuple[tuple[str, datetime_time], ...] = tuple((name, when) for name, when, _zone in SLOTS)
+SLOT_ZONES: dict[str, ZoneInfo] = {name: zone for name, _when, zone in SLOTS}
 LEAD_HOURS = 4
 STANDBY_DELAY_HOURS = (0, 2, 3)  # rank 0 = owner, 1 = first standby, 2 = second standby
+LATE_GRACE_HOURS = 3  # a slot can still be recovered (published at once) up to this long after its release time
+CLAIM_TTL = timedelta(hours=2)  # longer than the job timeout (115 min): an older claim belongs to a dead run
+CLAIMS_FILE = ".phonics_work/slot_claims.json"
+# One steady trigger for every repository. Slot choice no longer depends on the cron line, so a late or dropped event
+# only delays work by one interval instead of losing a video.
+WORKFLOW_CRON = "7,37 * * * *"
 RECEIPT_FILES = (".phonics_work/youtube_upload_history.json", ".phonics_work/youtube_upload_history.backup.json")
 CONTENT_FILES = (".phonics_work/content_history.json", ".phonics_work/content_history.backup.json")
 REGISTRY_FILE = ".phonics_work/visual_registry.npz"
@@ -67,33 +84,30 @@ def rank_in_slot(repository: str, name: str, fleet: list[str]) -> int:
 
 
 def publish_time(name: str, day: date) -> datetime:
-    return datetime.combine(day, dict(SLOT_TIMES)[name], tzinfo=INDIA)
+    """Release moment of a slot on ``day``, a date in the slot's own time zone."""
+    return datetime.combine(day, dict(SLOT_TIMES)[name], tzinfo=SLOT_ZONES[name])
 
 
 def trigger_time(name: str, rank: int) -> datetime_time:
-    """India wall-clock time at which a repository of this rank starts working on the slot."""
+    """Wall-clock time (in the slot's own zone) at which a repository of this rank starts working on the slot."""
     start = datetime.combine(date(2000, 1, 1), dict(SLOT_TIMES)[name]) - timedelta(hours=LEAD_HOURS)
     return (start + timedelta(hours=STANDBY_DELAY_HOURS[rank])).time()
 
 
-def cron_for(name: str, rank: int) -> str:
-    when = trigger_time(name, rank)
-    return f"{when.minute} {when.hour} * * *"
-
-
 def all_crons() -> list[str]:
-    """Every distinct schedule the workflow needs (identical in all three repositories)."""
-    seen: list[str] = []
-    for name, _ in SLOT_TIMES:
-        for rank in range(3):
-            cron = cron_for(name, rank)
-            if cron not in seen:
-                seen.append(cron)
-    return seen
+    """The schedule the workflow needs (identical in all three repositories)."""
+    return [WORKFLOW_CRON]
 
 
-def roles_for_cron(cron: str) -> list[tuple[str, int]]:
-    return [(name, rank) for name, _ in SLOT_TIMES for rank in range(3) if cron_for(name, rank) == cron.strip()]
+def window(name: str, day: date, rank: int) -> tuple[datetime, datetime]:
+    """(start, deadline) in UTC during which a repository of this rank may work on the slot of this India day."""
+    release = publish_time(name, day)
+    start = release - timedelta(hours=LEAD_HOURS) + timedelta(hours=STANDBY_DELAY_HOURS[rank])
+    return start.astimezone(timezone.utc), (release + timedelta(hours=LATE_GRACE_HOURS)).astimezone(timezone.utc)
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _slot_filled(entries: list[dict], publish_at: str) -> bool:
@@ -114,7 +128,14 @@ def own_entries(root: Path) -> list[dict]:
     return found
 
 
-def fetch_peer_bytes(repository: str, relative: str, token: str, *, session=None) -> tuple[str, bytes | None]:
+def _headers(token: str | None) -> dict[str, str]:
+    headers = {"Accept": "application/vnd.github.raw+json", "X-GitHub-Api-Version": "2022-11-28"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def fetch_peer_bytes(repository: str, relative: str, token: str | None, *, session=None) -> tuple[str, bytes | None]:
     """('ok', bytes) | ('missing', None) | ('unknown', None): like fetch_peer_file for binary files."""
     import requests
 
@@ -122,7 +143,7 @@ def fetch_peer_bytes(repository: str, relative: str, token: str, *, session=None
     try:
         response = client.get(
             f"https://api.github.com/repos/{repository}/contents/{relative}",
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github.raw+json", "X-GitHub-Api-Version": "2022-11-28"},
+            headers=_headers(token),
             timeout=(8, 60),
         )
     except requests.RequestException:
@@ -149,9 +170,9 @@ def merge_visuals(root: Path, tokens: dict[str, str], repository: str, *, sessio
     windows_path = root / WINDOWS_FILE
     windows = json.loads(windows_path.read_text(encoding="utf-8")) if windows_path.is_file() else {}
     for peer in fleet:
-        if peer == repository or not tokens.get(peer):
+        if peer == repository:
             continue
-        status, blob = fetch_peer_bytes(peer, REGISTRY_FILE, tokens[peer], session=session)
+        status, blob = fetch_peer_bytes(peer, REGISTRY_FILE, tokens.get(peer), session=session)
         if status == "ok" and blob:
             with np.load(io.BytesIO(blob)) as data:
                 for name in {key.split("|")[0] for key in data.files if "|" in key}:
@@ -163,7 +184,7 @@ def merge_visuals(root: Path, tokens: dict[str, str], repository: str, *, sessio
                             registry._add(store, vec, int(value), np.round(vec, 3).tobytes())
                             have.add(int(value))
                             added += 1
-        status, payload = fetch_peer_file(peer, WINDOWS_FILE, tokens[peer], session=session)
+        status, payload = fetch_peer_file(peer, WINDOWS_FILE, tokens.get(peer), session=session)
         if status == "ok" and isinstance(payload, dict):
             for key, spans in payload.items():
                 mine = windows.setdefault(key, [])
@@ -176,7 +197,7 @@ def merge_visuals(root: Path, tokens: dict[str, str], repository: str, *, sessio
     return added
 
 
-def fetch_peer_file(repository: str, relative: str, token: str, *, session=None) -> tuple[str, dict | None]:
+def fetch_peer_file(repository: str, relative: str, token: str | None, *, session=None) -> tuple[str, dict | None]:
     """('ok', payload) | ('missing', None) when the repository has no such file | ('unknown', None) on any failure."""
     import requests
 
@@ -184,7 +205,7 @@ def fetch_peer_file(repository: str, relative: str, token: str, *, session=None)
     try:
         response = client.get(
             f"https://api.github.com/repos/{repository}/contents/{relative}",
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github.raw+json", "X-GitHub-Api-Version": "2022-11-28"},
+            headers=_headers(token),
             timeout=(8, 30),
         )
     except requests.RequestException:
@@ -199,18 +220,37 @@ def fetch_peer_file(repository: str, relative: str, token: str, *, session=None)
         return "unknown", None
 
 
-def peer_has_slot(repository: str, publish_at: str, token: str | None, *, session=None) -> str:
-    """'yes' (receipt found), 'no' (verified no receipt) or 'unknown'."""
-    if not token:
-        return "unknown"
+def peer_has_slot(repository: str, publish_at: str, token: str | None, *, session=None, now: datetime | None = None) -> str:
+    """'yes' (receipt found or a run in progress), 'no' (verified nothing) or 'unknown'."""
     verdicts = []
     for relative in RECEIPT_FILES:
         status, payload = fetch_peer_file(repository, relative, token, session=session)
         verdicts.append(status)
         if status == "ok" and isinstance(payload, dict) and _slot_filled(payload.get("entries", []), publish_at):
             return "yes"
-    # A repository that has never uploaded has neither file; that is a verified "no".
-    return "no" if all(v in ("ok", "missing") for v in verdicts) else "unknown"
+    status, claims = fetch_peer_file(repository, CLAIMS_FILE, token, session=session)
+    verdicts.append(status)
+    if status == "ok" and isinstance(claims, dict) and _claim_is_fresh(claims.get(publish_at), now):
+        return "yes"
+    if any(v == "unknown" for v in verdicts):
+        return "unknown"
+    if all(v == "missing" for v in verdicts):
+        # A private repository read without a token also answers 404. Only trust "missing" when the repository itself is
+        # readable, proven by its fleet.json.
+        probe, _ = fetch_peer_file(repository, "fleet.json", token, session=session)
+        if probe != "ok":
+            return "unknown"
+    return "no"
+
+
+def _claim_is_fresh(claim, now: datetime | None) -> bool:
+    if not isinstance(claim, dict) or not claim.get("claimed_at"):
+        return False
+    try:
+        when = datetime.fromisoformat(str(claim["claimed_at"]).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return (now or datetime.now(timezone.utc)) - when < CLAIM_TTL
 
 
 def parse_tokens(raw: str | None) -> dict[str, str]:
@@ -223,29 +263,67 @@ def parse_tokens(raw: str | None) -> dict[str, str]:
     return {str(k): str(v) for k, v in value.items()} if isinstance(value, dict) else {}
 
 
-def decide(root: Path, repository: str, cron: str, *, now: datetime | None = None, tokens: dict[str, str] | None = None, session=None) -> Decision:
+def due_slots(repository: str, fleet: list[str], now: datetime) -> list[tuple[str, int, str]]:
+    """(slot, rank, publish_at) whose window for this repository is open now, earliest release first."""
+    found = []
+    for name, _ in SLOT_TIMES:
+        today = now.astimezone(SLOT_ZONES[name]).date()
+        for day in (today - timedelta(days=1), today, today + timedelta(days=1)):
+            rank = rank_in_slot(repository, name, fleet)
+            start, deadline = window(name, day, rank)
+            if start <= now < deadline:
+                found.append((publish_time(name, day), name, rank))
+    return [(name, rank, _iso(release)) for release, name, rank in sorted(found)]
+
+
+def decide(root: Path, repository: str, cron: str | None = None, *, now: datetime | None = None, tokens: dict[str, str] | None = None, session=None) -> Decision:
+    """Pick the earliest due, still empty slot for this repository. ``cron`` is accepted for logging only."""
     fleet = load_fleet(root)
     if repository not in fleet:
         return Decision(False, "", -1, "", f"{repository} is not listed in fleet.json")
-    today = (now or datetime.now(timezone.utc)).astimezone(INDIA).date()
-    mine = [(name, rank) for name, rank in roles_for_cron(cron) if rank_in_slot(repository, name, fleet) == rank]
-    if not mine:
-        return Decision(False, "", -1, "", "this trigger belongs to another repository")
-    name, rank = min(mine, key=lambda item: item[1])
-    publish_at = publish_time(name, today).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
-    if _slot_filled(own_entries(root), publish_at):
-        return Decision(False, name, rank, publish_at, "this repository already uploaded the slot")
-    if rank == 0:
-        return Decision(True, name, rank, publish_at, "owner of the slot")
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     tokens = tokens or {}
-    for earlier in range(rank):
-        peer = fleet[(slot_index(name) % len(fleet) + earlier) % len(fleet)]
-        verdict = peer_has_slot(peer, publish_at, tokens.get(peer), session=session)
-        if verdict == "yes":
-            return Decision(False, name, rank, publish_at, f"{peer} already uploaded the slot")
-        if verdict == "unknown":
-            return Decision(False, name, rank, publish_at, f"cannot verify {peer}; standing down so the slot is not filled twice")
-    return Decision(True, name, rank, publish_at, "owner(s) verified missing; taking over the slot")
+    own = own_entries(root)
+    reasons = []
+    for name, rank, publish_at in due_slots(repository, fleet, now):
+        if _slot_filled(own, publish_at):
+            reasons.append(f"{name}: already uploaded here")
+            continue
+        others = [repo for repo in fleet if repo != repository]
+        earlier = [fleet[(slot_index(name) % len(fleet) + k) % len(fleet)] for k in range(rank)]
+        blocked = None
+        for peer in others:
+            verdict = peer_has_slot(peer, publish_at, tokens.get(peer), session=session, now=now)
+            if verdict == "yes":
+                blocked = f"{peer} already uploaded or is uploading the slot"
+                break
+            if verdict == "unknown" and peer in earlier:
+                blocked = f"cannot verify {peer}; standing down so the slot is not filled twice"
+                break
+        if blocked:
+            reasons.append(f"{name}: {blocked}")
+            continue
+        why = "owner of the slot" if rank == 0 else "owner(s) verified missing; taking over the slot"
+        return Decision(True, name, rank, publish_at, why)
+    return Decision(False, "", -1, "", "; ".join(reasons) or "no slot of this repository is due now")
+
+
+def write_claim(root: Path, repository: str, publish_at: str, *, now: datetime | None = None) -> None:
+    """Record that this repository started work on a slot, so peers do not take it over while the render runs."""
+    path = Path(root) / CLAIMS_FILE
+    claims = {}
+    if path.is_file():
+        try:
+            claims = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            claims = {}
+    moment = now or datetime.now(timezone.utc)
+    # keep the file small: drop claims older than two days
+    cutoff = moment - timedelta(days=2)
+    claims = {k: v for k, v in claims.items() if isinstance(v, dict) and str(v.get("claimed_at", "")) >= _iso(cutoff)}
+    claims[publish_at] = {"repository": repository, "claimed_at": _iso(moment)}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(claims, indent=1, sort_keys=True), encoding="utf-8")
 
 
 def merge_histories(root: Path, tokens: dict[str, str], repository: str, *, session=None) -> int:
@@ -259,9 +337,9 @@ def merge_histories(root: Path, tokens: dict[str, str], repository: str, *, sess
     seen = {e.get("signature") for e in payload["entries"]}
     added = 0
     for peer in fleet:
-        if peer == repository or not tokens.get(peer):
+        if peer == repository:
             continue
-        status, remote = fetch_peer_file(peer, CONTENT_FILES[0], tokens[peer], session=session)
+        status, remote = fetch_peer_file(peer, CONTENT_FILES[0], tokens.get(peer), session=session)
         if status != "ok" or not isinstance(remote, dict):
             continue
         for entry in remote.get("entries", []):
@@ -288,7 +366,11 @@ def _main(argv: list[str] | None = None) -> int:
     decide_cmd = sub.add_parser("decide", help="Print run/slot/publish_at outputs for a scheduled trigger.")
     decide_cmd.add_argument("--project-root", default=".")
     decide_cmd.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", ""))
-    decide_cmd.add_argument("--schedule", required=True)
+    decide_cmd.add_argument("--schedule", default="")
+    claim = sub.add_parser("claim", help="Record that this repository is working on a slot.")
+    claim.add_argument("--project-root", default=".")
+    claim.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", ""))
+    claim.add_argument("--publish-at", required=True)
     sync = sub.add_parser("sync-history", help="Merge peer originality ledgers into this repository's copy.")
     sync.add_argument("--project-root", default=".")
     sync.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", ""))
@@ -296,6 +378,9 @@ def _main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "crons":
         print("\n".join(all_crons()))
+        return 0
+    if args.command == "claim":
+        write_claim(Path(args.project_root), args.repository, args.publish_at)
         return 0
     tokens = parse_tokens(os.environ.get("PEER_TOKENS"))
     if args.command == "sync-history":

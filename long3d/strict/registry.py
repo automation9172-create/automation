@@ -85,7 +85,11 @@ class _Kind:
 
 
 ROLLING_WINDOW = 300          # videos: small icons and particles only have to differ from the last 300 videos
-ROLLING_WINDOWS = {"shape:": 300, "object:": 500, "letter:": 500}   # stages are checked against all earlier ones
+# How many recent videos each kind must differ from. Short windows on purpose: a window of hundreds of videos used up every
+# normal-looking apple, letter and stage, so the novelty search was forced into odd outliers (an apple that no longer reads as
+# an apple, harsh stage colours). Recent-only novelty keeps consecutive videos different while every element stays typical;
+# the variety between videos comes from combining stage, camera, motion, layout, letter look, music and footage.
+ROLLING_WINDOWS = {"shape:": 30, "object:": 12, "letter:": 18, "stage": 45}
 ROLLING_PREFIXES = tuple(ROLLING_WINDOWS)
 
 

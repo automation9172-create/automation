@@ -70,13 +70,14 @@ def _balanced(mesh: Mesh) -> Mesh:
 # ── the generators: each takes (rng) and returns (mesh, genome parameters) ────────────────
 def apple(rng: random.Random):
     w, h, e = rng.uniform(0.85, 1.1), rng.uniform(0.85, 1.05), rng.uniform(0.75, 0.95)
-    hue = rng.choice([rng.uniform(0.0, 0.03), rng.uniform(0.93, 0.99), rng.uniform(0.16, 0.3)])
+    pick = rng.random()   # a kids' apple is red most of the time, sometimes green, rarely golden
+    hue = rng.uniform(0.985, 1.02) % 1.0 if pick < 0.75 else (rng.uniform(0.22, 0.28) if pick < 0.92 else rng.uniform(0.12, 0.14))
     body = P.superellipsoid(0.5 * w, 0.46 * h, 0.5 * w, rng.uniform(0.95, 1.05), 1.0, 21, 32)
     body = _dimple(_dimple(body, rng.uniform(0.1, 0.18), 0.24), rng.uniform(0.03, 0.07), 0.2, top=False)
-    base = hsv(hue, rng.uniform(0.7, 0.95), rng.uniform(0.65, 0.95))
+    base = hsv(hue, rng.uniform(0.8, 0.95), rng.uniform(0.75, 0.92))
     seed = rng.randrange(1000)
     body = _paint(body, lambda p: np.array(base) * (0.82 + 0.3 * _noise(p, 3.0, seed))[:, None] * np.array([1, 1, 1, 0]) + np.array([0, 0, 0, 1]))
-    parts = [body, _stem(rng, 0.17, 0.2 * h, hsv(0.08, 0.6, 0.35), rng.uniform(-0.08, 0.08)), _leaf(0.28, 0.12, hsv(0.3, 0.7, 0.55), (0.03, 0.3 * h, 0), rng.uniform(10, 40))]
+    parts = [body, _stem(rng, 0.24, 0.2 * h, hsv(0.08, 0.6, 0.35), rng.uniform(-0.08, 0.08)), _leaf(0.3, 0.13, hsv(0.3, 0.75, 0.55), (0.03, 0.36 * h, 0.02), rng.uniform(15, 35))]
     return merge(parts), [w, h, e, hue, base[1], base[2]]
 
 
@@ -102,8 +103,8 @@ def lemon(rng: random.Random):
 def tomato(rng: random.Random):
     w, h = rng.uniform(0.95, 1.1), rng.uniform(0.75, 0.9)
     body = _dimple(_dimple(P.superellipsoid(0.5 * w, 0.5 * h, 0.5 * w, 1.0, 1.0, 21, 32), 0.07, 0.25), 0.03, 0.2, top=False)
-    hue = rng.choice([rng.uniform(0.0, 0.02), rng.uniform(0.95, 0.99)])
-    body.colored(hsv(hue, rng.uniform(0.8, 0.95), rng.uniform(0.75, 0.95)))
+    hue = rng.uniform(0.985, 1.025) % 1.0   # tomato red (0.95 read as pink)
+    body.colored(hsv(hue, rng.uniform(0.85, 0.97), rng.uniform(0.8, 0.95)))
     parts = [body]
     for k in range(rng.randint(5, 7)):
         parts.append(_leaf(0.28, 0.07, hsv(0.3, 0.7, 0.5), (0, 0.5 * h - 0.04, 0), 8 + rng.uniform(-6, 6)))
@@ -259,7 +260,7 @@ def banana(rng: random.Random):
     path = np.stack([np.sin(a) * length * 0.55, (1 - np.cos(a)) * length * 0.9, np.zeros_like(t)], 1)
     body = P.tube(path, lambda u: 0.13 * (0.35 + np.sin(np.pi * np.clip(u, 0.0, 1.0)) ** 0.5 * 0.65), 6)
     hue = rng.uniform(0.13, 0.17)
-    tip = np.abs(body.pos[:, 0]) > 0.45 * np.abs(body.pos[:, 0]).max()
+    tip = np.abs(body.pos[:, 0]) > 0.9 * np.abs(body.pos[:, 0]).max()   # only the very ends are brown
     return _paint(body, lambda p: np.where(tip[:, None], np.array(hsv(0.08, 0.6, 0.35)), np.array(hsv(hue, 0.85, 0.97)))), [curve, length, hue]
 
 
@@ -357,38 +358,58 @@ def build_checked(registry, rng: random.Random, word: str):
     return None
 
 
-def draw_object(registry, rng: random.Random, word: str, threshold: float = 0.2):
-    """A generated object that differs from every earlier build of this word AND passes its identity rules.
+OBJECT_CANDIDATES = 8
 
-    Returns (Drawn, mesh), or None when the word has no generator or no build ever passes its identity check (the caller then
-    uses the stored picture and counts it as a repeat)."""
+
+def draw_object(registry, rng: random.Random, word: str, threshold: float = 0.2):
+    """A generated object that passes its identity rules, looks like the TYPICAL version of the word, and differs from the
+    builds of the last few videos.
+
+    Novelty is deliberately not pushed to the extreme: among several identity-passing builds the one closest to the word's
+    typical proportions wins, as long as it is not a near copy of a recent build. Returns (Drawn, mesh), or None when the word
+    has no generator or no build ever passes its identity check (the caller then uses the stored picture)."""
     from . import approval
+    from .registry import Drawn
 
     key = word.casefold()
     if key not in GENERATORS or not approval.enabled(key):
         return None   # no generator, or one still waiting for the owner's approval: the stored picture is used and counted
-    failed = {"yes": False}
-
-    def make(r: random.Random):
-        built = build_checked(registry, r, key)
+    candidates = []
+    for _ in range(OBJECT_CANDIDATES):
+        built = build_checked(registry, rng, key)
         if built is None:
-            failed["yes"] = True
-            raise _IdentityFailure(key)
+            continue
         mesh, params = built
-        # Surface variation (blotches, ageing, tint shift) is sampled per build and is part of the genome and the thumbnail.
-        freq, amp, seed, shift = r.uniform(1.0, 5.0), r.uniform(0.08, 0.3), r.randrange(10000), r.uniform(-0.06, 0.06)
+        n_shape = len(params)
+        # Only a light surface variation: strong blotches and tint shifts made fruit look rotten or the wrong colour.
+        freq, amp, seed, shift = rng.uniform(1.5, 4.0), rng.uniform(0.02, 0.07), rng.randrange(10000), rng.uniform(-0.015, 0.015)
         colours = mesh.colors().copy()
         blotch = 1.0 + amp * (_noise(mesh.pos, freq, seed) * 2 - 1)
         colours[:, :3] = np.clip(colours[:, :3] * blotch[:, None] + shift, 0, 1)
         mesh.col = colours
         vec = object_vector(list(params) + [freq / 5, amp * 3, seed / 10000, shift * 8])
-        return vec, silhouette_hash(mesh), np.round(vec, 4).tobytes(), mesh
-
-    try:
-        drawn = registry.draw(f"object:{key}", make, rng, threshold)
-    except _IdentityFailure:
+        candidates.append((vec, silhouette_hash(mesh), np.round(vec, 4).tobytes(), mesh))
+    if not candidates:
         return None
-    return drawn, _balanced(drawn.payload)
+    vectors = np.stack([c[0] for c in candidates])
+    shape_dims = max(1, min(n_shape, GENOME_DIM))
+    # Each column is scaled by its spread, so one wide-ranging column (a hue that wraps from 0.99 to 0.01) cannot drown out
+    # the proportions that make the object recognisable.
+    shape = vectors[:, :shape_dims]
+    centre = np.median(shape, axis=0)
+    spread = np.maximum(np.median(np.abs(shape - centre), axis=0), 1e-3)
+    typicality = np.linalg.norm(np.minimum(np.abs(shape - centre) / spread, 4.0), axis=1)
+    store = registry.kind(f"object:{key}", GENOME_DIM)
+    fresh = [i for i, (vec, dh, exact, _m) in enumerate(candidates)
+             if exact not in store.exact and store.min_distance(vec) >= threshold * 0.5]
+    pool = fresh or list(range(len(candidates)))
+    best = min(pool, key=lambda i: typicality[i])
+    vec, dh, exact, mesh = candidates[best]
+    registry._add(store, vec, dh, exact)
+    if not fresh:
+        registry.repeats[f"object:{key}"] = registry.repeats.get(f"object:{key}", 0) + 1
+    drawn = Drawn(mesh, vec, dh, len(candidates), 0 if fresh else 1, False, store.min_distance(vec))
+    return drawn, _balanced(mesh)
 
 
 class _IdentityFailure(Exception):

@@ -15,7 +15,8 @@ from .objects import GENERATORS
 
 
 def rose(rng: random.Random):
-    c = hsv(rng.choice([0.0, 0.97, 0.02, 0.95, 0.12]), rng.uniform(0.8, 1.0), rng.uniform(0.8, 1.0))
+    # c holds (hue, saturation, value), NOT an RGB colour: it was passed back into hsv() below, which turned red roses grey.
+    c = (rng.choice([0.0, 0.985, 0.01, 0.96]), rng.uniform(0.8, 1.0), rng.uniform(0.8, 1.0))
     green = hsv(0.3, 0.7, 0.45)
     head_y = 0.95
     parts = [limb([(0, 0, 0), (rng.uniform(-0.05, 0.05), head_y / 2, 0), (0, head_y - 0.1, 0)], 0.032, green, 8)]

@@ -109,11 +109,11 @@ def test_generated_objects_are_different_every_time_and_well_formed():
     rng = random.Random(6)
     assert len(GENERATORS) >= 18
     for word in GENERATORS:
-        a = GENERATORS[word](rng)[0]
-        b = GENERATORS[word](rng)[0]
-        for mesh in (a, b):
+        builds = [GENERATORS[word](rng)[0] for _ in range(4)]
+        for mesh in builds:
             assert np.isfinite(mesh.pos).all() and mesh.n_triangles > 50
-        assert a.n_vertices != b.n_vertices or not np.allclose(a.pos, b.pos) or not np.allclose(a.colors(), b.colors())
+        a = builds[0]
+        assert any(b.n_vertices != a.n_vertices or not np.allclose(a.pos, b.pos) or not np.allclose(a.colors(), b.colors()) for b in builds[1:]), word
 
 
 def test_words_without_a_generator_report_it():

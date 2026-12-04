@@ -11,9 +11,8 @@ import socket
 import ssl
 import tempfile
 import time
-from datetime import datetime, time as datetime_time, timezone
+from datetime import datetime, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 
 YOUTUBE_UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
@@ -36,14 +35,9 @@ APPROVED_VIDEO_TITLES = (
     "A for Apple A to Z Phonics Song | Learn the ABC | Kids Songs & Nursery Rhymes",
 )
 # Six public release slots a day (India time). Slot ownership and failover between repositories: phonics_engine/failover.py
-PUBLISH_SLOTS = {
-    "s1": datetime_time(hour=7, minute=17),
-    "s2": datetime_time(hour=10, minute=47),
-    "s3": datetime_time(hour=13, minute=47),
-    "s4": datetime_time(hour=16, minute=47),
-    "s5": datetime_time(hour=19, minute=47),
-    "s6": datetime_time(hour=22, minute=17),
-}
+from .failover import SLOT_TIMES as _FLEET_SLOT_TIMES, SLOT_ZONES as _FLEET_SLOT_ZONES, publish_time as _fleet_publish_time
+
+PUBLISH_SLOTS = dict(_FLEET_SLOT_TIMES)   # one slot table for the whole engine: phonics_engine/failover.py
 _ORIGINAL_GETADDRINFO = socket.getaddrinfo
 
 
@@ -581,11 +575,9 @@ def _normalise_publish_at(value: str | None) -> str | None:
 
 
 def scheduled_slot(name: str, *, now: datetime | None = None) -> str:
-    india = ZoneInfo("Asia/Kolkata")
-    current = (now or datetime.now(timezone.utc)).astimezone(india)
-    slot_time = PUBLISH_SLOTS[name]
-    target = datetime.combine(current.date(), slot_time, tzinfo=india)
-    return target.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    zone = _FLEET_SLOT_ZONES[name]
+    current = (now or datetime.now(timezone.utc)).astimezone(zone)
+    return _fleet_publish_time(name, current.date()).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def slot_status(root: Path, name: str) -> int:
