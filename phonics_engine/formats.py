@@ -34,13 +34,13 @@ class LessonFormat:
         return [name for name in names if name in THEMES[self.theme]]
 
 
+# Letters always run A to Z, in order, starting at A (children are learning the alphabet's order).
 # Every format teaches all of A to Z and A for Apple: the channel's titles say A to Z and its thumbnails show A for
 # Apple, and they must stay true.
 FORMATS: dict[str, LessonFormat] = {fmt.key: fmt for fmt in (
     LessonFormat("classic", ALPHABET),
-    LessonFormat("reverse", ALPHABET[::-1]),
-    LessonFormat("vowels_first", VOWELS + "".join(c for c in ALPHABET if c not in VOWELS)),
     LessonFormat("two_words", ALPHABET, words_per_letter=2),
+    LessonFormat("three_words", ALPHABET, words_per_letter=3),
 )}
 DEFAULT_FORMAT = "classic"
 

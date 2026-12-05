@@ -212,8 +212,7 @@ class TimelinePlanner:
                 clips.append(ClipScenePlan(index, letter, asset, self.config.pixabay_clip_duration))
                 total += duration + self.config.pixabay_clip_duration
                 index += 1
-                if total >= target:
-                    break
+            # A round is always finished: the lesson ends on Z, never half-way through the alphabet.
             round_number += 1
         if total < target:
             raise RuntimeError("maximum_rounds was reached before the target duration")

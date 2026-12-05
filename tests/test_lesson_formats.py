@@ -44,8 +44,7 @@ def test_format_shapes():
     planner, matches, _ = _planner()
     order = lambda key: "".join(dict.fromkeys(s.letter for s in planner.build(matches, key).educational_scenes))  # noqa: E731
     assert order("classic") == "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    assert order("reverse") == "ZYXWVUTSRQPONMLKJIHGFEDCBA"
-    assert order("vowels_first").startswith("AEIOUBCD")
+    assert order("three_words") == "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     assert order("two_words") == "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     two = planner.build(matches, "two_words").educational_scenes
     assert sum(1 for x, y in zip(two, two[1:]) if x.letter == y.letter == "B") >= 1   # two different B words in a row
@@ -68,12 +67,12 @@ def test_history_keeps_formats_apart_and_scales_their_gates(tmp_path: Path):
     classic = planner.build(matches, "classic")
     history.record(classic, "c", tmp_path / "a.mp4", minimum_object_distance=12, minimum_content_distance=21)
     # the same words in Z-to-A order is a different lesson; its route never collides with the A-Z one
-    reverse = replace(classic, lesson_format="reverse")
-    assert history.route_signature(reverse) != history.route_signature(classic)
-    assert history.originality_check(reverse, 12, 21)[0]
+    other = replace(classic, lesson_format="two_words")
+    assert history.route_signature(other) != history.route_signature(classic)
+    assert history.originality_check(other, 12, 21)[0]
     assert history.usage_counts("formats")["classic"] == 1
     assert required_distance(12, "classic", 26) == 12
-    assert required_distance(12, "reverse", 26) == 12
+    assert required_distance(12, "two_words", 26) == round(12 * 26 / 26 * 1.0)
 
 
 def test_every_format_keeps_producing_fresh_lessons(tmp_path: Path):
@@ -111,5 +110,15 @@ def test_stock_footage_is_off_by_default():
 
 def test_description_listing_names_each_videos_words():
     planner, matches, _ = _planner()
-    listing = word_listing(_manifest(planner.build(matches, "reverse")))
-    assert listing.startswith("Z for ") and " · A for Apple" in listing
+    listing = word_listing(_manifest(planner.build(matches, "classic")))
+    assert listing.startswith("A for Apple · B for ") and listing.rstrip().split(" · ")[-1].startswith("Z for ")
+
+
+def test_every_lesson_starts_at_a_and_ends_on_z_in_alphabet_order():
+    planner, matches, _ = _planner(seed=9)
+    for key in FORMATS:
+        letters = [scene.letter for scene in planner.build(matches, key).educational_scenes]
+        assert letters[0] == "A" and letters[-1] == "Z", key
+        rounds = "".join(dict.fromkeys(letters))
+        assert rounds == "ABCDEFGHIJKLMNOPQRSTUVWXYZ", key
+        assert all(a <= b or b == "A" for a, b in zip(letters, letters[1:])), key   # letters only go up, then restart at A
