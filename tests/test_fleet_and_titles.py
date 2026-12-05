@@ -364,3 +364,31 @@ def test_peers_are_read_with_the_runs_own_token_when_no_peer_token_is_set(tmp_pa
     session = FakePeers()
     failover.decide(make_root(tmp_path), FLEET[1], now=NOW, tokens=tokens, session=session)
     assert session.headers and all(h.get("Authorization") == "Bearer run-token" for h in session.headers)
+
+
+def test_slot_decision_needs_no_installed_packages(tmp_path):
+    """The workflow decides before pip install: a due slot must be decided with the standard library only."""
+    import shutil
+    import subprocess
+    import sys
+
+    shutil.copy(ROOT / "fleet.json", tmp_path / "fleet.json")   # a clean root: the repository's real uploads must not matter
+    code = (
+        "import sys; sys.modules['requests'] = None\n"
+        "import phonics_engine.failover as f\n"
+        "f._http_get = lambda url, headers: (404, '') if 'fleet.json' not in url else (200, '{}')\n"
+        "from datetime import datetime, timezone\n"
+        f"d = f.decide(f.Path({str(tmp_path)!r}), 'dubbingfreefire1-web/abcd-videos', now=datetime(2026, 12, 5, 6, 0, tzinfo=timezone.utc))\n"
+        "print(d.run, d.slot)\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.split()[1] == "s2"
+
+
+def test_heartbeat_starts_clock_checks_that_the_workflow_treats_like_schedules():
+    heartbeat = (ROOT / ".github" / "workflows" / "heartbeat.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "generate-and-upload.yml").read_text(encoding="utf-8")
+    assert "gh workflow run generate-and-upload.yml" in heartbeat and "-f mode=auto" in heartbeat
+    assert "gh workflow run heartbeat.yml" in heartbeat and "actions: write" in heartbeat and "sleep 1200" in heartbeat
+    assert '"${{ inputs.mode }}" == "auto"' in workflow

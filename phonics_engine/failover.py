@@ -203,26 +203,41 @@ def merge_visuals(root: Path, tokens: dict[str, str], repository: str, *, sessio
 
 
 def fetch_peer_file(repository: str, relative: str, token: str | None, *, session=None) -> tuple[str, dict | None]:
-    """('ok', payload) | ('missing', None) when the repository has no such file | ('unknown', None) on any failure."""
-    import requests
+    """('ok', payload) | ('missing', None) when the repository has no such file | ('unknown', None) on any failure.
 
-    client = session or requests
-    try:
-        response = client.get(
-            f"https://api.github.com/repos/{repository}/contents/{relative}",
-            headers=_headers(token),
-            timeout=(8, 30),
-        )
-    except requests.RequestException:
-        return "unknown", None
-    if response.status_code == 404:
+    Standard library only: the workflow's slot decision runs before the Python packages are installed."""
+    url = f"https://api.github.com/repos/{repository}/contents/{relative}"
+    if session is not None:
+        try:
+            response = session.get(url, headers=_headers(token), timeout=(8, 30))
+        except Exception:  # noqa: BLE001 - any transport failure means "cannot verify"
+            return "unknown", None
+        code, text = response.status_code, response.text
+    else:
+        code, text = _http_get(url, _headers(token))
+    if code == 404:
         return "missing", None
-    if response.status_code != 200:
+    if code != 200:
         return "unknown", None
     try:
-        return "ok", json.loads(response.text)
+        return "ok", json.loads(text)
     except json.JSONDecodeError:
         return "unknown", None
+
+
+def _http_get(url: str, headers: dict[str, str]) -> tuple[int, str]:
+    """(status, body) of a GET; status 0 when the request could not be made."""
+    import urllib.error
+    import urllib.request
+
+    request = urllib.request.Request(url, headers={**headers, "User-Agent": "phonics-fleet"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return response.status, response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, ""
+    except (urllib.error.URLError, OSError, ValueError):
+        return 0, ""
 
 
 def peer_has_slot(repository: str, publish_at: str, token: str | None, *, session=None, now: datetime | None = None) -> str:

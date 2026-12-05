@@ -1,0 +1,51 @@
+name: Heartbeat (start the slot check every 20 minutes)
+
+# GitHub delivers scheduled events late and drops many of them: the half-hourly cron of generate-and-upload.yml fired
+# only about 3 times in 14 hours on 2026-12-04. This job stays running and starts a slot check (mode=auto) every
+# 20 minutes, then hands over to a fresh heartbeat before GitHub's 6-hour job limit. The crons below only restart the
+# chain if it ever stops; failover.py and the slot claims make extra checks harmless (a filled slot is never redone).
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/heartbeat.yml"]
+  schedule:
+    - cron: "11 */2 * * *"
+    - cron: "47 1-23/2 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: heartbeat-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  beat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Start a slot check every 20 minutes for about 5.5 hours
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          end=$(( $(date +%s) + 330 * 60 ))
+          while [ "$(date +%s)" -lt "$end" ]; do
+            if gh workflow run generate-and-upload.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f mode=auto -f privacy_status=public; then
+              echo "$(date -u +%FT%TZ) slot check started"
+            else
+              echo "$(date -u +%FT%TZ) could not start the slot check; trying again next beat"
+            fi
+            sleep 1200
+          done
+
+      - name: Hand over to the next heartbeat
+        if: ${{ !cancelled() }}   # cancelling a heartbeat run by hand stops the chain (the crons restart it later)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: gh workflow run heartbeat.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
