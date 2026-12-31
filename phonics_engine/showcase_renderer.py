@@ -212,7 +212,8 @@ class ShowcaseAssembler(SimpleVideoAssembler):
     # ── scenes ───────────────────────────────────────────────────────────────────────────
     def _render_educational_segment(self, scene, background_path: Path, output_path: Path) -> None:
         background = self._background(background_path)
-        letter = self._letter(scene.letter.upper(), scene.text_color_variant, scene.border_variant, scene.visual_seed)
+        # The history balancer gives most scenes of one video the same variant, so step by position to keep changing colour.
+        letter = self._letter(scene.letter.upper(), scene.index * 3 + scene.text_color_variant, scene.index + scene.border_variant, scene.visual_seed)
         picture = self._picture(scene.asset.png_path, 0.48, 0.66)
         word = self._word(scene.asset.display_name.upper(), scene.overlay_color_variant)
         width, height = self.width, self.height
