@@ -20,6 +20,7 @@ from .media import FFmpeg, MediaError
 from .pixabay import PixabayVideoCache
 from .planner import TimelinePlanner
 from .renderer import VideoAssembler
+from .showcase_renderer import ShowcaseAssembler
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -218,17 +219,21 @@ def run(arguments: argparse.Namespace) -> int:
 
 
 def _make_renderer(config, media, logger, root):
-    """3D education scenes by default; the flat engine renderer if the 3D toolkit or OpenGL is not available."""
-    if os.environ.get("PHONICS_RENDERER", "3d").lower() != "flat":
+    """Big letter, picture and real clips by default. PHONICS_RENDERER=3d or flat selects an older look."""
+    choice = os.environ.get("PHONICS_RENDERER", "showcase").lower()
+    if choice == "3d":
         try:
             from long3d.assembler import Gl3DAssembler
 
             logger.info("renderer=3d")
             return Gl3DAssembler(config, media, logger, root)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("3d_renderer_unavailable_using_flat error=%s", exc)
-    logger.info("renderer=flat")
-    return VideoAssembler(config, media, logger, root)
+            logger.warning("3d_renderer_unavailable_using_showcase error=%s", exc)
+    if choice == "flat":
+        logger.info("renderer=flat")
+        return VideoAssembler(config, media, logger, root)
+    logger.info("renderer=showcase")
+    return ShowcaseAssembler(config, media, logger, root)
 
 
 def main(argv: list[str] | None = None) -> int:

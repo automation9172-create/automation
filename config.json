@@ -25,7 +25,7 @@
   "music_end_fade_seconds": 1.0,
   "minimum_music_tracks": 2,
   "maximum_music_tracks": 4,
-  "intro_enabled": true,
+  "intro_enabled": false,
   "intro_max_duration_seconds": 15.0,
   "outro_enabled": false,
   "ending_duration_seconds": 3.0,

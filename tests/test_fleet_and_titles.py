@@ -306,13 +306,14 @@ def test_peer_ledgers_are_merged_without_duplicates(tmp_path):
     assert merged["usage_counts"]["music"] == {"a": 3, "b": 2}
 
 
-def test_main_renderer_falls_back_to_flat_when_3d_is_missing(monkeypatch):
+def test_main_renderer_falls_back_to_showcase_when_3d_is_missing(monkeypatch):
+    monkeypatch.setenv("PHONICS_RENDERER", "3d")
     import logging
     import sys
     from phonics_engine import main as engine_main
     monkeypatch.setitem(sys.modules, "long3d.assembler", None)
     chosen = engine_main._make_renderer(config=type("C", (), {"resolution": (1920, 1080)})(), media=None, logger=logging.getLogger("t"), root=ROOT)
-    assert type(chosen).__name__ == "VideoAssembler"
+    assert type(chosen).__name__ == "ShowcaseAssembler"
 
 
 def test_peer_visual_registries_and_footage_windows_are_merged(tmp_path):
